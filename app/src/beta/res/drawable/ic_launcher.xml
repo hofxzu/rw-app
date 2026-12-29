@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp" android:height="96dp" android:viewportWidth="96" android:viewportHeight="96">
+    <path android:fillColor="#121419" android:pathData="M0,0h96v96h-96Z"/>
+    <path android:strokeColor="#9956F5" android:strokeWidth="6" android:strokeLineCap="round"
+        android:fillColor="#00000000" android:pathData="M18,46C29,46 29,26 40,26S51,50 62,50S73,39 78,39"/>
+    <path android:strokeColor="#BA8AFE" android:strokeWidth="6" android:strokeLineCap="round"
+        android:fillColor="#00000000" android:pathData="M18,63C29,63 29,43 40,43S51,67 62,67S73,56 78,56"/>
+    <!-- Distinct launcher mark when both apps are installed. -->
+    <path android:fillColor="#C6A7FF" android:pathData="M59,60h21v21H59Z"/>
+    <path android:fillColor="#21142F" android:fillType="evenOdd"
+        android:pathData="M64,64H70Q75,64 75,67.5Q75,69.6 73.2,70.2Q75.5,70.7 75.5,73.4Q75.5,77 70.2,77H64ZM67,66.4V69.2H70Q72,69.2 72,67.8Q72,66.4 70,66.4ZM67,71.4V74.6H70.2Q72.5,74.6 72.5,73Q72.5,71.4 70.2,71.4Z"/>
+</vector>

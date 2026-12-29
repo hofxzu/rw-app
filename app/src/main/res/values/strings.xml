@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name" translatable="false">RW App</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#151319</item>
+        <item name="android:navigationBarColor">#151319</item>
+        <item name="android:statusBarColor">#151319</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowDisablePreview">true</item>
+        <!-- API 26–27 use AndroidX's AppCompat fingerprint dialog. -->
+        <item name="alertDialogTheme">@style/Theme.AppCompat.Dialog.Alert</item>
+    </style>
+</resources>

@@ -1,0 +1,2182 @@
+[
+  {
+    "id": "RemnawaveSettingsController_getSettings",
+    "method": "GET",
+    "path": "/api/remnawave-settings",
+    "role": "admin",
+    "scope": "",
+    "kind": "read",
+    "controller": "src/modules/remnawave-settings/remnawave-settings.controller.ts",
+    "command": "libs/contract/commands/remnawave-settings/get-remnawave-settings.command.ts"
+  },
+  {
+    "id": "RemnawaveSettingsController_updateSettings",
+    "method": "PATCH",
+    "path": "/api/remnawave-settings",
+    "role": "admin",
+    "scope": "",
+    "kind": "write",
+    "controller": "src/modules/remnawave-settings/remnawave-settings.controller.ts",
+    "command": "libs/contract/commands/remnawave-settings/update-remnawave-settings.command.ts"
+  },
+  {
+    "id": "PasskeyController_passkeyRegistrationOptions",
+    "method": "GET",
+    "path": "/api/passkeys/registration/options",
+    "role": "admin",
+    "scope": "",
+    "kind": "read",
+    "controller": "src/modules/admin/controllers/passkey.controller.ts",
+    "command": "libs/contract/commands/passkeys/get-registration-options.command.ts"
+  },
+  {
+    "id": "PasskeyController_passkeyRegistrationVerify",
+    "method": "POST",
+    "path": "/api/passkeys/registration/verify",
+    "role": "admin",
+    "scope": "",
+    "kind": "write",
+    "controller": "src/modules/admin/controllers/passkey.controller.ts",
+    "command": "libs/contract/commands/passkeys/verify-registration.command.ts"
+  },
+  {
+    "id": "PasskeyController_getActivePasskeys",
+    "method": "GET",
+    "path": "/api/passkeys",
+    "role": "admin",
+    "scope": "",
+    "kind": "read",
+    "controller": "src/modules/admin/controllers/passkey.controller.ts",
+    "command": "libs/contract/commands/passkeys/get-passkeys.command.ts"
+  },
+  {
+    "id": "PasskeyController_deletePasskey",
+    "method": "DELETE",
+    "path": "/api/passkeys",
+    "role": "admin",
+    "scope": "",
+    "kind": "write",
+    "controller": "src/modules/admin/controllers/passkey.controller.ts",
+    "command": "libs/contract/commands/passkeys/delete-passkey.command.ts"
+  },
+  {
+    "id": "PasskeyController_updatePasskey",
+    "method": "PATCH",
+    "path": "/api/passkeys",
+    "role": "admin",
+    "scope": "",
+    "kind": "write",
+    "controller": "src/modules/admin/controllers/passkey.controller.ts",
+    "command": "libs/contract/commands/passkeys/update-passkey.command.ts"
+  },
+  {
+    "id": "AuthController_login",
+    "method": "POST",
+    "path": "/api/auth/login",
+    "role": "web-login",
+    "scope": "",
+    "kind": "write",
+    "controller": "src/modules/auth/auth.controller.ts",
+    "command": "libs/contract/commands/auth/login.command.ts"
+  },
+  {
+    "id": "AuthController_register",
+    "method": "POST",
+    "path": "/api/auth/register",
+    "role": "web-login",
+    "scope": "",
+    "kind": "write",
+    "controller": "src/modules/auth/auth.controller.ts",
+    "command": "libs/contract/commands/auth/register.command.ts"
+  },
+  {
+    "id": "AuthController_getStatus",
+    "method": "GET",
+    "path": "/api/auth/status",
+    "role": "web-login",
+    "scope": "",
+    "kind": "read",
+    "controller": "src/modules/auth/auth.controller.ts",
+    "command": "libs/contract/commands/auth/get-status.command.ts"
+  },
+  {
+    "id": "AuthController_oauth2Authorize",
+    "method": "POST",
+    "path": "/api/auth/oauth2/authorize",
+    "role": "web-login",
+    "scope": "",
+    "kind": "read",
+    "controller": "src/modules/auth/auth.controller.ts",
+    "command": "libs/contract/commands/auth/oauth2/authorize.command.ts"
+  },
+  {
+    "id": "AuthController_oauth2Callback",
+    "method": "POST",
+    "path": "/api/auth/oauth2/callback",
+    "role": "web-login",
+    "scope": "",
+    "kind": "write",
+    "controller": "src/modules/auth/auth.controller.ts",
+    "command": "libs/contract/commands/auth/oauth2/callback.command.ts"
+  },
+  {
+    "id": "AuthController_passkeyAuthenticationOptions",
+    "method": "GET",
+    "path": "/api/auth/passkey/authentication/options",
+    "role": "web-login",
+    "scope": "",
+    "kind": "read",
+    "controller": "src/modules/auth/auth.controller.ts",
+    "command": "libs/contract/commands/auth/passkey/get-authentication-options.command.ts"
+  },
+  {
+    "id": "AuthController_passkeyAuthenticationVerify",
+    "method": "POST",
+    "path": "/api/auth/passkey/authentication/verify",
+    "role": "web-login",
+    "scope": "",
+    "kind": "write",
+    "controller": "src/modules/auth/auth.controller.ts",
+    "command": "libs/contract/commands/auth/passkey/verify-authentication.command.ts"
+  },
+  {
+    "id": "SubscriptionPageConfigController_getTags",
+    "method": "GET",
+    "path": "/api/subscription-page-configs/tags",
+    "role": "api",
+    "scope": "subscription-page-configs:list-tags",
+    "kind": "read",
+    "controller": "src/modules/subscription-page-configs/subpage-configs.controller.ts",
+    "command": "libs/contract/commands/subscription-page-configs/tags/get-subpage-configs-tags.command.ts"
+  },
+  {
+    "id": "SubscriptionPageConfigController_setTags",
+    "method": "PATCH",
+    "path": "/api/subscription-page-configs/tags",
+    "role": "api",
+    "scope": "subscription-page-configs:set-tags",
+    "kind": "write",
+    "controller": "src/modules/subscription-page-configs/subpage-configs.controller.ts",
+    "command": "libs/contract/commands/subscription-page-configs/tags/set-subpage-config-tags.command.ts"
+  },
+  {
+    "id": "SubscriptionPageConfigController_getAllConfigs",
+    "method": "GET",
+    "path": "/api/subscription-page-configs",
+    "role": "api",
+    "scope": "subscription-page-configs:list",
+    "kind": "read",
+    "controller": "src/modules/subscription-page-configs/subpage-configs.controller.ts",
+    "command": "libs/contract/commands/subscription-page-configs/get-subpage-configs.command.ts"
+  },
+  {
+    "id": "SubscriptionPageConfigController_updateConfig",
+    "method": "PATCH",
+    "path": "/api/subscription-page-configs",
+    "role": "api",
+    "scope": "subscription-page-configs:update",
+    "kind": "write",
+    "controller": "src/modules/subscription-page-configs/subpage-configs.controller.ts",
+    "command": "libs/contract/commands/subscription-page-configs/update-subpage-config.command.ts"
+  },
+  {
+    "id": "SubscriptionPageConfigController_createConfig",
+    "method": "POST",
+    "path": "/api/subscription-page-configs",
+    "role": "api",
+    "scope": "subscription-page-configs:create",
+    "kind": "write",
+    "controller": "src/modules/subscription-page-configs/subpage-configs.controller.ts",
+    "command": "libs/contract/commands/subscription-page-configs/create-subpage-config.command.ts"
+  },
+  {
+    "id": "SubscriptionPageConfigController_getConfigByUuid",
+    "method": "GET",
+    "path": "/api/subscription-page-configs/{uuid}",
+    "role": "api",
+    "scope": "subscription-page-configs:get",
+    "kind": "read",
+    "controller": "src/modules/subscription-page-configs/subpage-configs.controller.ts",
+    "command": "libs/contract/commands/subscription-page-configs/get-subpage-config.command.ts"
+  },
+  {
+    "id": "SubscriptionPageConfigController_deleteConfig",
+    "method": "DELETE",
+    "path": "/api/subscription-page-configs/{uuid}",
+    "role": "api",
+    "scope": "subscription-page-configs:delete",
+    "kind": "write",
+    "controller": "src/modules/subscription-page-configs/subpage-configs.controller.ts",
+    "command": "libs/contract/commands/subscription-page-configs/delete-subpage-config.command.ts"
+  },
+  {
+    "id": "SubscriptionPageConfigController_reorderSubscriptionPageConfigs",
+    "method": "POST",
+    "path": "/api/subscription-page-configs/actions/reorder",
+    "role": "api",
+    "scope": "subscription-page-configs:reorder",
+    "kind": "write",
+    "controller": "src/modules/subscription-page-configs/subpage-configs.controller.ts",
+    "command": "libs/contract/commands/subscription-page-configs/actions/reorder.command.ts"
+  },
+  {
+    "id": "SubscriptionPageConfigController_cloneSubscriptionPageConfig",
+    "method": "POST",
+    "path": "/api/subscription-page-configs/actions/clone",
+    "role": "api",
+    "scope": "subscription-page-configs:clone",
+    "kind": "write",
+    "controller": "src/modules/subscription-page-configs/subpage-configs.controller.ts",
+    "command": "libs/contract/commands/subscription-page-configs/actions/clone-subpage-config.command.ts"
+  },
+  {
+    "id": "UsersController_createUser",
+    "method": "POST",
+    "path": "/api/users",
+    "role": "api",
+    "scope": "users:create",
+    "kind": "write",
+    "controller": "src/modules/users/controllers/users.controller.ts",
+    "command": "libs/contract/commands/users/create-user.command.ts"
+  },
+  {
+    "id": "UsersController_updateUser",
+    "method": "PATCH",
+    "path": "/api/users",
+    "role": "api",
+    "scope": "users:update",
+    "kind": "write",
+    "controller": "src/modules/users/controllers/users.controller.ts",
+    "command": "libs/contract/commands/users/update-user.command.ts"
+  },
+  {
+    "id": "UsersController_getUsers",
+    "method": "GET",
+    "path": "/api/users",
+    "role": "api",
+    "scope": "users:list",
+    "kind": "read",
+    "controller": "src/modules/users/controllers/users.controller.ts",
+    "command": "libs/contract/commands/users/get-users.command.ts"
+  },
+  {
+    "id": "UsersController_deleteUser",
+    "method": "DELETE",
+    "path": "/api/users/{userId}",
+    "role": "api",
+    "scope": "users:delete",
+    "kind": "write",
+    "controller": "src/modules/users/controllers/users.controller.ts",
+    "command": "libs/contract/commands/users/delete-user.command.ts"
+  },
+  {
+    "id": "UsersController_getUserById",
+    "method": "GET",
+    "path": "/api/users/{userId}",
+    "role": "api",
+    "scope": "users:by-id",
+    "kind": "read",
+    "controller": "src/modules/users/controllers/users.controller.ts",
+    "command": "libs/contract/commands/users/get-user-by-id.command.ts"
+  },
+  {
+    "id": "UsersController_getUsersStream",
+    "method": "GET",
+    "path": "/api/users/stream",
+    "role": "api",
+    "scope": "users:stream",
+    "kind": "read",
+    "controller": "src/modules/users/controllers/users.controller.ts",
+    "command": "libs/contract/commands/users/get-users-stream.command.ts"
+  },
+  {
+    "id": "UsersController_getUsersTags",
+    "method": "GET",
+    "path": "/api/users/tags",
+    "role": "api",
+    "scope": "users:list-tags",
+    "kind": "read",
+    "controller": "src/modules/users/controllers/users.controller.ts",
+    "command": "libs/contract/commands/users/tags/get-users-tags.command.ts"
+  },
+  {
+    "id": "UsersController_getUserAccessibleNodes",
+    "method": "GET",
+    "path": "/api/users/{userId}/accessible-nodes",
+    "role": "api",
+    "scope": "users:accessible-nodes",
+    "kind": "read",
+    "controller": "src/modules/users/controllers/users.controller.ts",
+    "command": "libs/contract/commands/users/get-user-accessible-nodes.command.ts"
+  },
+  {
+    "id": "UsersController_getUserSubscriptionRequestHistory",
+    "method": "GET",
+    "path": "/api/users/{userId}/subscription-request-history",
+    "role": "api",
+    "scope": "users:subscription-request-history",
+    "kind": "read",
+    "controller": "src/modules/users/controllers/users.controller.ts",
+    "command": "libs/contract/commands/users/get-user-subscription-request-history.command.ts"
+  },
+  {
+    "id": "UsersController_getUserByShortUuid",
+    "method": "GET",
+    "path": "/api/users/by-short-uuid/{shortUuid}",
+    "role": "api",
+    "scope": "users:by-short-uuid",
+    "kind": "read",
+    "controller": "src/modules/users/controllers/users.controller.ts",
+    "command": "libs/contract/commands/users/get-by/get-user-by-short-uuid.command.ts"
+  },
+  {
+    "id": "UsersController_getUserByUsername",
+    "method": "GET",
+    "path": "/api/users/by-username/{username}",
+    "role": "api",
+    "scope": "users:by-username",
+    "kind": "read",
+    "controller": "src/modules/users/controllers/users.controller.ts",
+    "command": "libs/contract/commands/users/get-by/get-user-by-username.command.ts"
+  },
+  {
+    "id": "UsersController_revokeUserSubscription",
+    "method": "POST",
+    "path": "/api/users/{userId}/actions/revoke",
+    "role": "api",
+    "scope": "users:revoke-subscription",
+    "kind": "write",
+    "controller": "src/modules/users/controllers/users.controller.ts",
+    "command": "libs/contract/commands/users/actions/revoke-user-subscription.command.ts"
+  },
+  {
+    "id": "UsersController_disableUser",
+    "method": "POST",
+    "path": "/api/users/{userId}/actions/disable",
+    "role": "api",
+    "scope": "users:disable",
+    "kind": "write",
+    "controller": "src/modules/users/controllers/users.controller.ts",
+    "command": "libs/contract/commands/users/actions/disable-user.command.ts"
+  },
+  {
+    "id": "UsersController_enableUser",
+    "method": "POST",
+    "path": "/api/users/{userId}/actions/enable",
+    "role": "api",
+    "scope": "users:enable",
+    "kind": "write",
+    "controller": "src/modules/users/controllers/users.controller.ts",
+    "command": "libs/contract/commands/users/actions/enable-user.command.ts"
+  },
+  {
+    "id": "UsersController_resetUserTraffic",
+    "method": "POST",
+    "path": "/api/users/{userId}/actions/reset-traffic",
+    "role": "api",
+    "scope": "users:reset-traffic",
+    "kind": "write",
+    "controller": "src/modules/users/controllers/users.controller.ts",
+    "command": "libs/contract/commands/users/actions/reset-user-traffic.command.ts"
+  },
+  {
+    "id": "UsersController_extendUserExpirationDate",
+    "method": "POST",
+    "path": "/api/users/{userId}/actions/extend",
+    "role": "api",
+    "scope": "users:extend",
+    "kind": "write",
+    "controller": "src/modules/users/controllers/users.controller.ts",
+    "command": "libs/contract/commands/users/actions/extend-user.command.ts"
+  },
+  {
+    "id": "UsersController_resolveUser",
+    "method": "POST",
+    "path": "/api/users/resolve",
+    "role": "api",
+    "scope": "users:resolve",
+    "kind": "read",
+    "controller": "src/modules/users/controllers/users.controller.ts",
+    "command": "libs/contract/commands/users/resolve-user.command.ts"
+  },
+  {
+    "id": "UsersBulkActionsController_bulkDeleteUsersByStatus",
+    "method": "POST",
+    "path": "/api/users/bulk/delete-by-status",
+    "role": "api",
+    "scope": "users:bulk-delete-by-status",
+    "kind": "write",
+    "controller": "src/modules/users/controllers/users-bulk-actions.controller.ts",
+    "command": "libs/contract/commands/users/bulk/bulk-delete-users-by-status.command.ts"
+  },
+  {
+    "id": "UsersBulkActionsController_bulkDeleteUsers",
+    "method": "POST",
+    "path": "/api/users/bulk/delete",
+    "role": "api",
+    "scope": "users:bulk-delete",
+    "kind": "write",
+    "controller": "src/modules/users/controllers/users-bulk-actions.controller.ts",
+    "command": "libs/contract/commands/users/bulk/bulk-delete-users.command.ts"
+  },
+  {
+    "id": "UsersBulkActionsController_bulkRevokeUsersSubscription",
+    "method": "POST",
+    "path": "/api/users/bulk/revoke-subscription",
+    "role": "api",
+    "scope": "users:bulk-revoke-subscription",
+    "kind": "write",
+    "controller": "src/modules/users/controllers/users-bulk-actions.controller.ts",
+    "command": "libs/contract/commands/users/bulk/bulk-revoke-users-subscription.command.ts"
+  },
+  {
+    "id": "UsersBulkActionsController_bulkResetUserTraffic",
+    "method": "POST",
+    "path": "/api/users/bulk/reset-traffic",
+    "role": "api",
+    "scope": "users:bulk-reset-traffic",
+    "kind": "write",
+    "controller": "src/modules/users/controllers/users-bulk-actions.controller.ts",
+    "command": "libs/contract/commands/users/bulk/bulk-reset-traffic-users.command.ts"
+  },
+  {
+    "id": "UsersBulkActionsController_bulkUpdateUsers",
+    "method": "POST",
+    "path": "/api/users/bulk/update",
+    "role": "api",
+    "scope": "users:bulk-update-users",
+    "kind": "write",
+    "controller": "src/modules/users/controllers/users-bulk-actions.controller.ts",
+    "command": "libs/contract/commands/users/bulk/bulk-update-users.command.ts"
+  },
+  {
+    "id": "UsersBulkActionsController_bulkUpdateUsersInternalSquads",
+    "method": "POST",
+    "path": "/api/users/bulk/update-squads",
+    "role": "api",
+    "scope": "users:bulk-update-squads",
+    "kind": "write",
+    "controller": "src/modules/users/controllers/users-bulk-actions.controller.ts",
+    "command": "libs/contract/commands/users/bulk/bulk-update-users-squads.command.ts"
+  },
+  {
+    "id": "UsersBulkActionsController_bulkExtendExpirationDate",
+    "method": "POST",
+    "path": "/api/users/bulk/extend-expiration-date",
+    "role": "api",
+    "scope": "users:bulk-extend-expiration-date",
+    "kind": "write",
+    "controller": "src/modules/users/controllers/users-bulk-actions.controller.ts",
+    "command": "libs/contract/commands/users/bulk/bulk-extend-expiration-date.command.ts"
+  },
+  {
+    "id": "UsersBulkActionsController_bulkUpdateAllUsers",
+    "method": "POST",
+    "path": "/api/users/bulk/all/update",
+    "role": "api",
+    "scope": "users:bulk-all-update-users",
+    "kind": "write",
+    "controller": "src/modules/users/controllers/users-bulk-actions.controller.ts",
+    "command": "libs/contract/commands/users/bulk-all/bulk-all-update-users.command.ts"
+  },
+  {
+    "id": "UsersBulkActionsController_bulkAllResetUserTraffic",
+    "method": "POST",
+    "path": "/api/users/bulk/all/reset-traffic",
+    "role": "api",
+    "scope": "users:bulk-all-reset-traffic",
+    "kind": "write",
+    "controller": "src/modules/users/controllers/users-bulk-actions.controller.ts",
+    "command": "libs/contract/commands/users/bulk-all/bulk-all-reset-traffic-users.command.ts"
+  },
+  {
+    "id": "UsersBulkActionsController_bulkAllExtendExpirationDate",
+    "method": "POST",
+    "path": "/api/users/bulk/all/extend-expiration-date",
+    "role": "api",
+    "scope": "users:bulk-all-extend-expiration-date",
+    "kind": "write",
+    "controller": "src/modules/users/controllers/users-bulk-actions.controller.ts",
+    "command": "libs/contract/commands/users/bulk-all/bulk-all-extend-expiration-date.command.ts"
+  },
+  {
+    "id": "SubscriptionController_getSubscriptionInfoByShortUuid",
+    "method": "GET",
+    "path": "/api/sub/{shortUuid}/info",
+    "role": "public",
+    "scope": "",
+    "kind": "read",
+    "controller": "src/modules/subscription/controllers/subscription.controller.ts",
+    "command": "libs/contract/commands/subscription/get-subscription-info-by-short-uuid.command.ts"
+  },
+  {
+    "id": "SubscriptionController_getSubscription",
+    "method": "GET",
+    "path": "/api/sub/{shortUuid}",
+    "role": "public",
+    "scope": "",
+    "kind": "",
+    "controller": "src/modules/subscription/controllers/subscription.controller.ts",
+    "command": ""
+  },
+  {
+    "id": "SubscriptionController_getSubscriptionByClientType",
+    "method": "GET",
+    "path": "/api/sub/{shortUuid}/{clientType}",
+    "role": "public",
+    "scope": "",
+    "kind": "",
+    "controller": "src/modules/subscription/controllers/subscription.controller.ts",
+    "command": ""
+  },
+  {
+    "id": "SubscriptionsController_getAllSubscriptions",
+    "method": "GET",
+    "path": "/api/subscriptions",
+    "role": "api",
+    "scope": "subscriptions:list",
+    "kind": "read",
+    "controller": "src/modules/subscription/controllers/subscriptions.controller.ts",
+    "command": "libs/contract/commands/subscriptions/get-subscriptions.command.ts"
+  },
+  {
+    "id": "SubscriptionsController_getSubscriptionByUsername",
+    "method": "GET",
+    "path": "/api/subscriptions/by-username/{username}",
+    "role": "api",
+    "scope": "subscriptions:by-username",
+    "kind": "read",
+    "controller": "src/modules/subscription/controllers/subscriptions.controller.ts",
+    "command": "libs/contract/commands/subscriptions/get-by/get-subscription-by-username.command.ts"
+  },
+  {
+    "id": "SubscriptionsController_getSubscriptionByShortUuidProtected",
+    "method": "GET",
+    "path": "/api/subscriptions/by-short-uuid/{shortUuid}",
+    "role": "api",
+    "scope": "subscriptions:by-short-uuid-protected",
+    "kind": "read",
+    "controller": "src/modules/subscription/controllers/subscriptions.controller.ts",
+    "command": "libs/contract/commands/subscriptions/get-by/get-subscription-by-short-uuid-protected.command.ts"
+  },
+  {
+    "id": "SubscriptionsController_getSubscriptionByUuid",
+    "method": "GET",
+    "path": "/api/subscriptions/by-id/{userId}",
+    "role": "api",
+    "scope": "subscriptions:by-id",
+    "kind": "read",
+    "controller": "src/modules/subscription/controllers/subscriptions.controller.ts",
+    "command": "libs/contract/commands/subscriptions/get-by/get-subscription-by-user-id.command.ts"
+  },
+  {
+    "id": "SubscriptionsController_getRawSubscriptionByShortUuid",
+    "method": "GET",
+    "path": "/api/subscriptions/by-short-uuid/{shortUuid}/raw",
+    "role": "api",
+    "scope": "subscriptions:raw",
+    "kind": "read",
+    "controller": "src/modules/subscription/controllers/subscriptions.controller.ts",
+    "command": "libs/contract/commands/subscriptions/get-by/get-raw-subscription-by-short-uuid.command.ts"
+  },
+  {
+    "id": "SubscriptionsController_getSubpageConfigByShortUuid",
+    "method": "GET",
+    "path": "/api/subscriptions/subpage-config/{shortUuid}",
+    "role": "api",
+    "scope": "subscriptions:subpage-config",
+    "kind": "read",
+    "controller": "src/modules/subscription/controllers/subscriptions.controller.ts",
+    "command": "libs/contract/commands/subscriptions/subpage/get-subpage-config-by-shortuuid.command.ts"
+  },
+  {
+    "id": "SubscriptionsController_getConnectionKeysByUserId",
+    "method": "GET",
+    "path": "/api/subscriptions/connection-keys/{userId}",
+    "role": "api",
+    "scope": "subscriptions:connection-keys",
+    "kind": "read",
+    "controller": "src/modules/subscription/controllers/subscriptions.controller.ts",
+    "command": "libs/contract/commands/subscriptions/get-by/get-connection-keys-by-user-id.command.ts"
+  },
+  {
+    "id": "SubscriptionTemplateController_getTags",
+    "method": "GET",
+    "path": "/api/subscription-templates/tags",
+    "role": "api",
+    "scope": "subscription-template:list-tags",
+    "kind": "read",
+    "controller": "src/modules/subscription-template/subscription-template.controller.ts",
+    "command": "libs/contract/commands/subscription-template/tags/get-subscription-templates-tags.command.ts"
+  },
+  {
+    "id": "SubscriptionTemplateController_setTags",
+    "method": "PATCH",
+    "path": "/api/subscription-templates/tags",
+    "role": "api",
+    "scope": "subscription-template:set-tags",
+    "kind": "write",
+    "controller": "src/modules/subscription-template/subscription-template.controller.ts",
+    "command": "libs/contract/commands/subscription-template/tags/set-subscription-template-tags.command.ts"
+  },
+  {
+    "id": "SubscriptionTemplateController_getAllTemplates",
+    "method": "GET",
+    "path": "/api/subscription-templates",
+    "role": "api",
+    "scope": "subscription-template:list",
+    "kind": "read",
+    "controller": "src/modules/subscription-template/subscription-template.controller.ts",
+    "command": "libs/contract/commands/subscription-template/get-templates.command.ts"
+  },
+  {
+    "id": "SubscriptionTemplateController_updateTemplate",
+    "method": "PATCH",
+    "path": "/api/subscription-templates",
+    "role": "api",
+    "scope": "subscription-template:update",
+    "kind": "write",
+    "controller": "src/modules/subscription-template/subscription-template.controller.ts",
+    "command": "libs/contract/commands/subscription-template/update-template.command.ts"
+  },
+  {
+    "id": "SubscriptionTemplateController_createTemplate",
+    "method": "POST",
+    "path": "/api/subscription-templates",
+    "role": "api",
+    "scope": "subscription-template:create",
+    "kind": "write",
+    "controller": "src/modules/subscription-template/subscription-template.controller.ts",
+    "command": "libs/contract/commands/subscription-template/create-template.command.ts"
+  },
+  {
+    "id": "SubscriptionTemplateController_getTemplateByUuid",
+    "method": "GET",
+    "path": "/api/subscription-templates/{uuid}",
+    "role": "api",
+    "scope": "subscription-template:get",
+    "kind": "read",
+    "controller": "src/modules/subscription-template/subscription-template.controller.ts",
+    "command": "libs/contract/commands/subscription-template/get-template.command.ts"
+  },
+  {
+    "id": "SubscriptionTemplateController_deleteTemplate",
+    "method": "DELETE",
+    "path": "/api/subscription-templates/{uuid}",
+    "role": "api",
+    "scope": "subscription-template:delete",
+    "kind": "write",
+    "controller": "src/modules/subscription-template/subscription-template.controller.ts",
+    "command": "libs/contract/commands/subscription-template/delete-subscription-template.command.ts"
+  },
+  {
+    "id": "SubscriptionTemplateController_reorderSubscriptionTemplates",
+    "method": "POST",
+    "path": "/api/subscription-templates/actions/reorder",
+    "role": "api",
+    "scope": "subscription-template:reorder",
+    "kind": "write",
+    "controller": "src/modules/subscription-template/subscription-template.controller.ts",
+    "command": "libs/contract/commands/subscription-template/actions/reorder.command.ts"
+  },
+  {
+    "id": "ApiTokensController_createApiToken",
+    "method": "POST",
+    "path": "/api/tokens",
+    "role": "admin",
+    "scope": "",
+    "kind": "write",
+    "controller": "src/modules/api-tokens/api-tokens.controllers.ts",
+    "command": "libs/contract/commands/api-tokens/create.command.ts"
+  },
+  {
+    "id": "ApiTokensController_getApiTokens",
+    "method": "GET",
+    "path": "/api/tokens",
+    "role": "admin",
+    "scope": "",
+    "kind": "read",
+    "controller": "src/modules/api-tokens/api-tokens.controllers.ts",
+    "command": "libs/contract/commands/api-tokens/get-api-tokens.command.ts"
+  },
+  {
+    "id": "ApiTokensController_deleteApiToken",
+    "method": "DELETE",
+    "path": "/api/tokens/{uuid}",
+    "role": "admin",
+    "scope": "",
+    "kind": "write",
+    "controller": "src/modules/api-tokens/api-tokens.controllers.ts",
+    "command": "libs/contract/commands/api-tokens/delete.command.ts"
+  },
+  {
+    "id": "ApiTokensController_getScopes",
+    "method": "GET",
+    "path": "/api/tokens/scopes",
+    "role": "admin",
+    "scope": "",
+    "kind": "read",
+    "controller": "src/modules/api-tokens/api-tokens.controllers.ts",
+    "command": "libs/contract/commands/api-tokens/get-scopes.command.ts"
+  },
+  {
+    "id": "ConfigProfileController_getTags",
+    "method": "GET",
+    "path": "/api/config-profiles/tags",
+    "role": "api",
+    "scope": "config-profiles:list-tags",
+    "kind": "read",
+    "controller": "src/modules/config-profiles/config-profile.controller.ts",
+    "command": "libs/contract/commands/config-profiles/tags/get-config-profiles-tags.command.ts"
+  },
+  {
+    "id": "ConfigProfileController_setTags",
+    "method": "PATCH",
+    "path": "/api/config-profiles/tags",
+    "role": "api",
+    "scope": "config-profiles:set-tags",
+    "kind": "write",
+    "controller": "src/modules/config-profiles/config-profile.controller.ts",
+    "command": "libs/contract/commands/config-profiles/tags/set-config-profile-tags.command.ts"
+  },
+  {
+    "id": "ConfigProfileController_getConfigProfiles",
+    "method": "GET",
+    "path": "/api/config-profiles",
+    "role": "api",
+    "scope": "config-profiles:list",
+    "kind": "read",
+    "controller": "src/modules/config-profiles/config-profile.controller.ts",
+    "command": "libs/contract/commands/config-profiles/get-config-profiles.command.ts"
+  },
+  {
+    "id": "ConfigProfileController_createConfigProfile",
+    "method": "POST",
+    "path": "/api/config-profiles",
+    "role": "api",
+    "scope": "config-profiles:create",
+    "kind": "write",
+    "controller": "src/modules/config-profiles/config-profile.controller.ts",
+    "command": "libs/contract/commands/config-profiles/create-config-profile.command.ts"
+  },
+  {
+    "id": "ConfigProfileController_updateConfigProfile",
+    "method": "PATCH",
+    "path": "/api/config-profiles",
+    "role": "api",
+    "scope": "config-profiles:update",
+    "kind": "write",
+    "controller": "src/modules/config-profiles/config-profile.controller.ts",
+    "command": "libs/contract/commands/config-profiles/update-config-profile.command.ts"
+  },
+  {
+    "id": "ConfigProfileController_getAllInbounds",
+    "method": "GET",
+    "path": "/api/config-profiles/inbounds",
+    "role": "api",
+    "scope": "config-profiles:list-inbounds",
+    "kind": "read",
+    "controller": "src/modules/config-profiles/config-profile.controller.ts",
+    "command": "libs/contract/commands/config-profiles/get-all-inbounds.command.ts"
+  },
+  {
+    "id": "ConfigProfileController_getInboundsByProfileUuid",
+    "method": "GET",
+    "path": "/api/config-profiles/{uuid}/inbounds",
+    "role": "api",
+    "scope": "config-profiles:list-profile-inbounds",
+    "kind": "read",
+    "controller": "src/modules/config-profiles/config-profile.controller.ts",
+    "command": "libs/contract/commands/config-profiles/get-inbounds-by-profile-uuid.command.ts"
+  },
+  {
+    "id": "ConfigProfileController_getConfigProfileByUuid",
+    "method": "GET",
+    "path": "/api/config-profiles/{uuid}",
+    "role": "api",
+    "scope": "config-profiles:get",
+    "kind": "read",
+    "controller": "src/modules/config-profiles/config-profile.controller.ts",
+    "command": "libs/contract/commands/config-profiles/get-config-profile-by-uuid.command.ts"
+  },
+  {
+    "id": "ConfigProfileController_deleteConfigProfileByUuid",
+    "method": "DELETE",
+    "path": "/api/config-profiles/{uuid}",
+    "role": "api",
+    "scope": "config-profiles:delete",
+    "kind": "write",
+    "controller": "src/modules/config-profiles/config-profile.controller.ts",
+    "command": "libs/contract/commands/config-profiles/delete-config-profile.command.ts"
+  },
+  {
+    "id": "ConfigProfileController_getComputedConfigProfileByUuid",
+    "method": "GET",
+    "path": "/api/config-profiles/{uuid}/computed-config",
+    "role": "api",
+    "scope": "config-profiles:get-computed",
+    "kind": "read",
+    "controller": "src/modules/config-profiles/config-profile.controller.ts",
+    "command": "libs/contract/commands/config-profiles/get-computed-config-profile-by-uuid.command.ts"
+  },
+  {
+    "id": "ConfigProfileController_reorderConfigProfiles",
+    "method": "POST",
+    "path": "/api/config-profiles/actions/reorder",
+    "role": "api",
+    "scope": "config-profiles:reorder",
+    "kind": "write",
+    "controller": "src/modules/config-profiles/config-profile.controller.ts",
+    "command": "libs/contract/commands/config-profiles/actions/reorder.command.ts"
+  },
+  {
+    "id": "SnippetsController_getSnippets",
+    "method": "GET",
+    "path": "/api/snippets",
+    "role": "api",
+    "scope": "snippets:list",
+    "kind": "read",
+    "controller": "src/modules/config-profiles/snippets.controller.ts",
+    "command": "libs/contract/commands/snippets/get-snippets.command.ts"
+  },
+  {
+    "id": "SnippetsController_deleteSnippetByName",
+    "method": "DELETE",
+    "path": "/api/snippets",
+    "role": "api",
+    "scope": "snippets:delete",
+    "kind": "write",
+    "controller": "src/modules/config-profiles/snippets.controller.ts",
+    "command": "libs/contract/commands/snippets/delete-snippet.command.ts"
+  },
+  {
+    "id": "SnippetsController_createSnippet",
+    "method": "POST",
+    "path": "/api/snippets",
+    "role": "api",
+    "scope": "snippets:create",
+    "kind": "write",
+    "controller": "src/modules/config-profiles/snippets.controller.ts",
+    "command": "libs/contract/commands/snippets/create-snippet.command.ts"
+  },
+  {
+    "id": "SnippetsController_updateSnippet",
+    "method": "PATCH",
+    "path": "/api/snippets",
+    "role": "api",
+    "scope": "snippets:update",
+    "kind": "write",
+    "controller": "src/modules/config-profiles/snippets.controller.ts",
+    "command": "libs/contract/commands/snippets/update-snippet.command.ts"
+  },
+  {
+    "id": "SnippetsController_syncSnippet",
+    "method": "POST",
+    "path": "/api/snippets/actions/sync",
+    "role": "api",
+    "scope": "snippets:sync",
+    "kind": "write",
+    "controller": "src/modules/config-profiles/snippets.controller.ts",
+    "command": "libs/contract/commands/snippets/actions/sync.command.ts"
+  },
+  {
+    "id": "InternalSquadController_getTags",
+    "method": "GET",
+    "path": "/api/internal-squads/tags",
+    "role": "api",
+    "scope": "internal-squads:list-tags",
+    "kind": "read",
+    "controller": "src/modules/internal-squads/internal-squad.controller.ts",
+    "command": "libs/contract/commands/internal-squads/tags/get-internal-squads-tags.command.ts"
+  },
+  {
+    "id": "InternalSquadController_setTags",
+    "method": "PATCH",
+    "path": "/api/internal-squads/tags",
+    "role": "api",
+    "scope": "internal-squads:set-tags",
+    "kind": "write",
+    "controller": "src/modules/internal-squads/internal-squad.controller.ts",
+    "command": "libs/contract/commands/internal-squads/tags/set-internal-squad-tags.command.ts"
+  },
+  {
+    "id": "InternalSquadController_getInternalSquads",
+    "method": "GET",
+    "path": "/api/internal-squads",
+    "role": "api",
+    "scope": "internal-squads:list",
+    "kind": "read",
+    "controller": "src/modules/internal-squads/internal-squad.controller.ts",
+    "command": "libs/contract/commands/internal-squads/get-internal-squads.command.ts"
+  },
+  {
+    "id": "InternalSquadController_createInternalSquad",
+    "method": "POST",
+    "path": "/api/internal-squads",
+    "role": "api",
+    "scope": "internal-squads:create",
+    "kind": "write",
+    "controller": "src/modules/internal-squads/internal-squad.controller.ts",
+    "command": "libs/contract/commands/internal-squads/create-internal-squad.command.ts"
+  },
+  {
+    "id": "InternalSquadController_updateInternalSquad",
+    "method": "PATCH",
+    "path": "/api/internal-squads",
+    "role": "api",
+    "scope": "internal-squads:update",
+    "kind": "write",
+    "controller": "src/modules/internal-squads/internal-squad.controller.ts",
+    "command": "libs/contract/commands/internal-squads/update-internal-squad.command.ts"
+  },
+  {
+    "id": "InternalSquadController_getInternalSquadByUuid",
+    "method": "GET",
+    "path": "/api/internal-squads/{uuid}",
+    "role": "api",
+    "scope": "internal-squads:get",
+    "kind": "read",
+    "controller": "src/modules/internal-squads/internal-squad.controller.ts",
+    "command": "libs/contract/commands/internal-squads/get-internal-squad.command.ts"
+  },
+  {
+    "id": "InternalSquadController_deleteInternalSquad",
+    "method": "DELETE",
+    "path": "/api/internal-squads/{uuid}",
+    "role": "api",
+    "scope": "internal-squads:delete",
+    "kind": "write",
+    "controller": "src/modules/internal-squads/internal-squad.controller.ts",
+    "command": "libs/contract/commands/internal-squads/delete-internal-squad.command.ts"
+  },
+  {
+    "id": "InternalSquadController_getInternalSquadAccessibleNodes",
+    "method": "GET",
+    "path": "/api/internal-squads/{uuid}/accessible-nodes",
+    "role": "api",
+    "scope": "internal-squads:accessible-nodes",
+    "kind": "read",
+    "controller": "src/modules/internal-squads/internal-squad.controller.ts",
+    "command": "libs/contract/commands/internal-squads/get-internal-squad-accessible-nodes.command.ts"
+  },
+  {
+    "id": "InternalSquadController_getInternalSquadUsage",
+    "method": "GET",
+    "path": "/api/internal-squads/{uuid}/usage",
+    "role": "api",
+    "scope": "internal-squads:internal-squad-usage",
+    "kind": "read",
+    "controller": "src/modules/internal-squads/internal-squad.controller.ts",
+    "command": "libs/contract/commands/bandwidth-stats/internal-squads/get-internal-squad-usage.command.ts"
+  },
+  {
+    "id": "InternalSquadController_addUsersToInternalSquad",
+    "method": "POST",
+    "path": "/api/internal-squads/{uuid}/bulk-actions/add-users",
+    "role": "api",
+    "scope": "internal-squads:add-users",
+    "kind": "write",
+    "controller": "src/modules/internal-squads/internal-squad.controller.ts",
+    "command": "libs/contract/commands/internal-squads/bulk-actions/add-users-to-internal-squad.command.ts"
+  },
+  {
+    "id": "InternalSquadController_removeUsersFromInternalSquad",
+    "method": "DELETE",
+    "path": "/api/internal-squads/{uuid}/bulk-actions/remove-users",
+    "role": "api",
+    "scope": "internal-squads:remove-users",
+    "kind": "write",
+    "controller": "src/modules/internal-squads/internal-squad.controller.ts",
+    "command": "libs/contract/commands/internal-squads/bulk-actions/delete-users-from-internal-squad.command.ts"
+  },
+  {
+    "id": "InternalSquadController_reorderInternalSquads",
+    "method": "POST",
+    "path": "/api/internal-squads/actions/reorder",
+    "role": "api",
+    "scope": "internal-squads:reorder",
+    "kind": "write",
+    "controller": "src/modules/internal-squads/internal-squad.controller.ts",
+    "command": "libs/contract/commands/internal-squads/actions/reorder.command.ts"
+  },
+  {
+    "id": "InternalSquadController_addManyUsersToInternalSquad",
+    "method": "POST",
+    "path": "/api/internal-squads/{uuid}/bulk-actions/add-many-users",
+    "role": "api",
+    "scope": "internal-squads:add-many-users",
+    "kind": "write",
+    "controller": "src/modules/internal-squads/internal-squad.controller.ts",
+    "command": "libs/contract/commands/internal-squads/bulk-actions/add-many-users-to-internal-squad.command.ts"
+  },
+  {
+    "id": "InternalSquadController_removeManyUsersFromInternalSquad",
+    "method": "DELETE",
+    "path": "/api/internal-squads/{uuid}/bulk-actions/remove-many-users",
+    "role": "api",
+    "scope": "internal-squads:remove-many-users",
+    "kind": "write",
+    "controller": "src/modules/internal-squads/internal-squad.controller.ts",
+    "command": "libs/contract/commands/internal-squads/bulk-actions/delete-many-users-from-internal-squad.command.ts"
+  },
+  {
+    "id": "InternalSquadStatsController_getInternalSquadUsage",
+    "method": "GET",
+    "path": "/api/bandwidth-stats/internal-squads/{uuid}/usage",
+    "role": "api",
+    "scope": "bandwidth-stats:internal-squad-usage",
+    "kind": "read",
+    "controller": "src/modules/internal-squads/internal-squad-stats.controller.ts",
+    "command": "libs/contract/commands/bandwidth-stats/internal-squads/get-internal-squad-usage.command.ts"
+  },
+  {
+    "id": "InternalSquadStatsController_getInternalSquadUserUsage",
+    "method": "GET",
+    "path": "/api/bandwidth-stats/internal-squads/{squadUuid}/users/{userId}/usage",
+    "role": "api",
+    "scope": "bandwidth-stats:internal-squad-user-usage",
+    "kind": "read",
+    "controller": "src/modules/internal-squads/internal-squad-stats.controller.ts",
+    "command": "libs/contract/commands/bandwidth-stats/internal-squads/get-internal-squad-user-usage.command.ts"
+  },
+  {
+    "id": "ExternalSquadController_getTags",
+    "method": "GET",
+    "path": "/api/external-squads/tags",
+    "role": "api",
+    "scope": "external-squads:list-tags",
+    "kind": "read",
+    "controller": "src/modules/external-squads/external-squads.controller.ts",
+    "command": "libs/contract/commands/external-squads/tags/get-external-squads-tags.command.ts"
+  },
+  {
+    "id": "ExternalSquadController_setTags",
+    "method": "PATCH",
+    "path": "/api/external-squads/tags",
+    "role": "api",
+    "scope": "external-squads:set-tags",
+    "kind": "write",
+    "controller": "src/modules/external-squads/external-squads.controller.ts",
+    "command": "libs/contract/commands/external-squads/tags/set-external-squad-tags.command.ts"
+  },
+  {
+    "id": "ExternalSquadController_getExternalSquads",
+    "method": "GET",
+    "path": "/api/external-squads",
+    "role": "api",
+    "scope": "external-squads:list",
+    "kind": "read",
+    "controller": "src/modules/external-squads/external-squads.controller.ts",
+    "command": "libs/contract/commands/external-squads/get-external-squads.command.ts"
+  },
+  {
+    "id": "ExternalSquadController_createExternalSquad",
+    "method": "POST",
+    "path": "/api/external-squads",
+    "role": "api",
+    "scope": "external-squads:create",
+    "kind": "write",
+    "controller": "src/modules/external-squads/external-squads.controller.ts",
+    "command": "libs/contract/commands/external-squads/create-external-squad.command.ts"
+  },
+  {
+    "id": "ExternalSquadController_updateExternalSquad",
+    "method": "PATCH",
+    "path": "/api/external-squads",
+    "role": "api",
+    "scope": "external-squads:update",
+    "kind": "write",
+    "controller": "src/modules/external-squads/external-squads.controller.ts",
+    "command": "libs/contract/commands/external-squads/update-external-squad.command.ts"
+  },
+  {
+    "id": "ExternalSquadController_getExternalSquadByUuid",
+    "method": "GET",
+    "path": "/api/external-squads/{uuid}",
+    "role": "api",
+    "scope": "external-squads:get",
+    "kind": "read",
+    "controller": "src/modules/external-squads/external-squads.controller.ts",
+    "command": "libs/contract/commands/external-squads/get-external-squad-by-uuid.command.ts"
+  },
+  {
+    "id": "ExternalSquadController_deleteExternalSquad",
+    "method": "DELETE",
+    "path": "/api/external-squads/{uuid}",
+    "role": "api",
+    "scope": "external-squads:delete",
+    "kind": "write",
+    "controller": "src/modules/external-squads/external-squads.controller.ts",
+    "command": "libs/contract/commands/external-squads/delete-external-squad.command.ts"
+  },
+  {
+    "id": "ExternalSquadController_addUsersToExternalSquad",
+    "method": "POST",
+    "path": "/api/external-squads/{uuid}/bulk-actions/add-users",
+    "role": "api",
+    "scope": "external-squads:add-users",
+    "kind": "write",
+    "controller": "src/modules/external-squads/external-squads.controller.ts",
+    "command": "libs/contract/commands/external-squads/bulk-actions/add-users-to-external-squad.command.ts"
+  },
+  {
+    "id": "ExternalSquadController_removeUsersFromExternalSquad",
+    "method": "DELETE",
+    "path": "/api/external-squads/{uuid}/bulk-actions/remove-users",
+    "role": "api",
+    "scope": "external-squads:remove-users",
+    "kind": "write",
+    "controller": "src/modules/external-squads/external-squads.controller.ts",
+    "command": "libs/contract/commands/external-squads/bulk-actions/delete-users-from-external-squad.command.ts"
+  },
+  {
+    "id": "ExternalSquadController_reorderExternalSquads",
+    "method": "POST",
+    "path": "/api/external-squads/actions/reorder",
+    "role": "api",
+    "scope": "external-squads:reorder",
+    "kind": "write",
+    "controller": "src/modules/external-squads/external-squads.controller.ts",
+    "command": "libs/contract/commands/external-squads/actions/reorder.command.ts"
+  },
+  {
+    "id": "KeygenController_generateKey",
+    "method": "GET",
+    "path": "/api/keygen",
+    "role": "api",
+    "scope": "keygen:get",
+    "kind": "read",
+    "controller": "src/modules/keygen/keygen.controller.ts",
+    "command": "libs/contract/commands/keygen/get-node-secret-key.command.ts"
+  },
+  {
+    "id": "NodesController_getNodesTags",
+    "method": "GET",
+    "path": "/api/nodes/tags",
+    "role": "api",
+    "scope": "nodes:list-tags",
+    "kind": "read",
+    "controller": "src/modules/nodes/nodes.controller.ts",
+    "command": "libs/contract/commands/nodes/tags/get-nodes-tags.command.ts"
+  },
+  {
+    "id": "NodesController_createNode",
+    "method": "POST",
+    "path": "/api/nodes",
+    "role": "api",
+    "scope": "nodes:create",
+    "kind": "write",
+    "controller": "src/modules/nodes/nodes.controller.ts",
+    "command": "libs/contract/commands/nodes/create.command.ts"
+  },
+  {
+    "id": "NodesController_getNodes",
+    "method": "GET",
+    "path": "/api/nodes",
+    "role": "api",
+    "scope": "nodes:list",
+    "kind": "read",
+    "controller": "src/modules/nodes/nodes.controller.ts",
+    "command": "libs/contract/commands/nodes/get-nodes.command.ts"
+  },
+  {
+    "id": "NodesController_updateNode",
+    "method": "PATCH",
+    "path": "/api/nodes",
+    "role": "api",
+    "scope": "nodes:update",
+    "kind": "write",
+    "controller": "src/modules/nodes/nodes.controller.ts",
+    "command": "libs/contract/commands/nodes/update.command.ts"
+  },
+  {
+    "id": "NodesController_getNode",
+    "method": "GET",
+    "path": "/api/nodes/{uuid}",
+    "role": "api",
+    "scope": "nodes:get",
+    "kind": "read",
+    "controller": "src/modules/nodes/nodes.controller.ts",
+    "command": "libs/contract/commands/nodes/get-node.command.ts"
+  },
+  {
+    "id": "NodesController_deleteNode",
+    "method": "DELETE",
+    "path": "/api/nodes/{uuid}",
+    "role": "api",
+    "scope": "nodes:delete",
+    "kind": "write",
+    "controller": "src/modules/nodes/nodes.controller.ts",
+    "command": "libs/contract/commands/nodes/delete.command.ts"
+  },
+  {
+    "id": "NodesController_enableNode",
+    "method": "POST",
+    "path": "/api/nodes/{uuid}/actions/enable",
+    "role": "api",
+    "scope": "nodes:enable",
+    "kind": "write",
+    "controller": "src/modules/nodes/nodes.controller.ts",
+    "command": "libs/contract/commands/nodes/actions/enable.command.ts"
+  },
+  {
+    "id": "NodesController_disableNode",
+    "method": "POST",
+    "path": "/api/nodes/{uuid}/actions/disable",
+    "role": "api",
+    "scope": "nodes:disable",
+    "kind": "write",
+    "controller": "src/modules/nodes/nodes.controller.ts",
+    "command": "libs/contract/commands/nodes/actions/disable.command.ts"
+  },
+  {
+    "id": "NodesController_restartNode",
+    "method": "POST",
+    "path": "/api/nodes/{uuid}/actions/restart",
+    "role": "api",
+    "scope": "nodes:restart",
+    "kind": "write",
+    "controller": "src/modules/nodes/nodes.controller.ts",
+    "command": "libs/contract/commands/nodes/actions/restart.command.ts"
+  },
+  {
+    "id": "NodesController_resetNodeTraffic",
+    "method": "POST",
+    "path": "/api/nodes/{uuid}/actions/reset-traffic",
+    "role": "api",
+    "scope": "nodes:reset-traffic",
+    "kind": "write",
+    "controller": "src/modules/nodes/nodes.controller.ts",
+    "command": "libs/contract/commands/nodes/actions/reset-traffic.command.ts"
+  },
+  {
+    "id": "NodesController_restartAllNodes",
+    "method": "POST",
+    "path": "/api/nodes/actions/restart-all",
+    "role": "api",
+    "scope": "nodes:restart-all",
+    "kind": "write",
+    "controller": "src/modules/nodes/nodes.controller.ts",
+    "command": "libs/contract/commands/nodes/actions/restart-all.command.ts"
+  },
+  {
+    "id": "NodesController_reorderNodes",
+    "method": "POST",
+    "path": "/api/nodes/actions/reorder",
+    "role": "api",
+    "scope": "nodes:reorder",
+    "kind": "write",
+    "controller": "src/modules/nodes/nodes.controller.ts",
+    "command": "libs/contract/commands/nodes/actions/reorder.command.ts"
+  },
+  {
+    "id": "NodesController_profileModification",
+    "method": "POST",
+    "path": "/api/nodes/bulk-actions/profile-modification",
+    "role": "api",
+    "scope": "nodes:bulk-profile-modification",
+    "kind": "write",
+    "controller": "src/modules/nodes/nodes.controller.ts",
+    "command": "libs/contract/commands/nodes/bulk-actions/profile-modification.command.ts"
+  },
+  {
+    "id": "NodesController_bulkNodesActions",
+    "method": "POST",
+    "path": "/api/nodes/bulk-actions",
+    "role": "api",
+    "scope": "nodes:bulk-actions",
+    "kind": "write",
+    "controller": "src/modules/nodes/nodes.controller.ts",
+    "command": "libs/contract/commands/nodes/bulk-actions/actions.command.ts"
+  },
+  {
+    "id": "NodesController_bulkNodesUpdate",
+    "method": "POST",
+    "path": "/api/nodes/bulk-actions/update",
+    "role": "api",
+    "scope": "nodes:bulk-update",
+    "kind": "write",
+    "controller": "src/modules/nodes/nodes.controller.ts",
+    "command": "libs/contract/commands/nodes/bulk-actions/bulk-update.command.ts"
+  },
+  {
+    "id": "TorrentBlockerReportsController_getTorrentBlockerReports",
+    "method": "GET",
+    "path": "/api/node-plugins/torrent-blocker",
+    "role": "api",
+    "scope": "node-plugins:torrent-blocker-reports",
+    "kind": "read",
+    "controller": "src/modules/node-plugins/torrent-blocker-reports.controller.ts",
+    "command": "libs/contract/commands/node-plugins/torrent-blocker/get-torrent-blocker-reports.command.ts"
+  },
+  {
+    "id": "TorrentBlockerReportsController_getTorrentBlockerReportsStats",
+    "method": "GET",
+    "path": "/api/node-plugins/torrent-blocker/stats",
+    "role": "api",
+    "scope": "node-plugins:torrent-blocker-stats",
+    "kind": "read",
+    "controller": "src/modules/node-plugins/torrent-blocker-reports.controller.ts",
+    "command": "libs/contract/commands/node-plugins/torrent-blocker/get-torrent-blocker-reports-stats.command.ts"
+  },
+  {
+    "id": "TorrentBlockerReportsController_truncateTorrentBlockerReports",
+    "method": "DELETE",
+    "path": "/api/node-plugins/torrent-blocker/truncate",
+    "role": "api",
+    "scope": "node-plugins:truncate",
+    "kind": "write",
+    "controller": "src/modules/node-plugins/torrent-blocker-reports.controller.ts",
+    "command": "libs/contract/commands/node-plugins/torrent-blocker/truncate-torrent-blocker-reports.command.ts"
+  },
+  {
+    "id": "NodePluginController_getTags",
+    "method": "GET",
+    "path": "/api/node-plugins/tags",
+    "role": "api",
+    "scope": "node-plugins:list-tags",
+    "kind": "read",
+    "controller": "src/modules/node-plugins/node-plugins.controller.ts",
+    "command": "libs/contract/commands/node-plugins/tags/get-node-plugins-tags.command.ts"
+  },
+  {
+    "id": "NodePluginController_setTags",
+    "method": "PATCH",
+    "path": "/api/node-plugins/tags",
+    "role": "api",
+    "scope": "node-plugins:set-tags",
+    "kind": "write",
+    "controller": "src/modules/node-plugins/node-plugins.controller.ts",
+    "command": "libs/contract/commands/node-plugins/tags/set-node-plugin-tags.command.ts"
+  },
+  {
+    "id": "NodePluginController_getAllSharedLists",
+    "method": "GET",
+    "path": "/api/node-plugins/shared-lists",
+    "role": "api",
+    "scope": "node-plugins:shared-lists-list",
+    "kind": "read",
+    "controller": "src/modules/node-plugins/node-plugins.controller.ts",
+    "command": "libs/contract/commands/node-plugins/shared-lists/get-shared-lists.command.ts"
+  },
+  {
+    "id": "NodePluginController_createSharedList",
+    "method": "POST",
+    "path": "/api/node-plugins/shared-lists",
+    "role": "api",
+    "scope": "node-plugins:shared-lists-create",
+    "kind": "write",
+    "controller": "src/modules/node-plugins/node-plugins.controller.ts",
+    "command": "libs/contract/commands/node-plugins/shared-lists/create-shared-list.command.ts"
+  },
+  {
+    "id": "NodePluginController_updateSharedList",
+    "method": "PATCH",
+    "path": "/api/node-plugins/shared-lists",
+    "role": "api",
+    "scope": "node-plugins:shared-lists-update",
+    "kind": "write",
+    "controller": "src/modules/node-plugins/node-plugins.controller.ts",
+    "command": "libs/contract/commands/node-plugins/shared-lists/update-shared-list.command.ts"
+  },
+  {
+    "id": "NodePluginController_deleteSharedList",
+    "method": "DELETE",
+    "path": "/api/node-plugins/shared-lists",
+    "role": "api",
+    "scope": "node-plugins:shared-lists-delete",
+    "kind": "write",
+    "controller": "src/modules/node-plugins/node-plugins.controller.ts",
+    "command": "libs/contract/commands/node-plugins/shared-lists/delete-shared-list.command.ts"
+  },
+  {
+    "id": "NodePluginController_getSharedListByName",
+    "method": "GET",
+    "path": "/api/node-plugins/shared-lists/by-name",
+    "role": "api",
+    "scope": "node-plugins:shared-lists-get",
+    "kind": "read",
+    "controller": "src/modules/node-plugins/node-plugins.controller.ts",
+    "command": "libs/contract/commands/node-plugins/shared-lists/get-shared-list.command.ts"
+  },
+  {
+    "id": "NodePluginController_syncSharedList",
+    "method": "POST",
+    "path": "/api/node-plugins/shared-lists/actions/sync",
+    "role": "api",
+    "scope": "node-plugins:shared-lists-sync",
+    "kind": "write",
+    "controller": "src/modules/node-plugins/node-plugins.controller.ts",
+    "command": "libs/contract/commands/node-plugins/shared-lists/sync-shared-list.command.ts"
+  },
+  {
+    "id": "NodePluginController_getAllConfigs",
+    "method": "GET",
+    "path": "/api/node-plugins",
+    "role": "api",
+    "scope": "node-plugins:list",
+    "kind": "read",
+    "controller": "src/modules/node-plugins/node-plugins.controller.ts",
+    "command": "libs/contract/commands/node-plugins/get-node-plugins.command.ts"
+  },
+  {
+    "id": "NodePluginController_updateConfig",
+    "method": "PATCH",
+    "path": "/api/node-plugins",
+    "role": "api",
+    "scope": "node-plugins:update",
+    "kind": "write",
+    "controller": "src/modules/node-plugins/node-plugins.controller.ts",
+    "command": "libs/contract/commands/node-plugins/update-node-plugin.command.ts"
+  },
+  {
+    "id": "NodePluginController_createConfig",
+    "method": "POST",
+    "path": "/api/node-plugins",
+    "role": "api",
+    "scope": "node-plugins:create",
+    "kind": "write",
+    "controller": "src/modules/node-plugins/node-plugins.controller.ts",
+    "command": "libs/contract/commands/node-plugins/create-node-plugin.command.ts"
+  },
+  {
+    "id": "NodePluginController_getConfigByUuid",
+    "method": "GET",
+    "path": "/api/node-plugins/{uuid}",
+    "role": "api",
+    "scope": "node-plugins:get",
+    "kind": "read",
+    "controller": "src/modules/node-plugins/node-plugins.controller.ts",
+    "command": "libs/contract/commands/node-plugins/get-node-plugin.command.ts"
+  },
+  {
+    "id": "NodePluginController_deleteConfig",
+    "method": "DELETE",
+    "path": "/api/node-plugins/{uuid}",
+    "role": "api",
+    "scope": "node-plugins:delete",
+    "kind": "write",
+    "controller": "src/modules/node-plugins/node-plugins.controller.ts",
+    "command": "libs/contract/commands/node-plugins/delete-node-plugin.command.ts"
+  },
+  {
+    "id": "NodePluginController_reorderNodePlugins",
+    "method": "POST",
+    "path": "/api/node-plugins/actions/reorder",
+    "role": "api",
+    "scope": "node-plugins:reorder",
+    "kind": "write",
+    "controller": "src/modules/node-plugins/node-plugins.controller.ts",
+    "command": "libs/contract/commands/node-plugins/actions/reorder.command.ts"
+  },
+  {
+    "id": "NodePluginController_cloneNodePlugin",
+    "method": "POST",
+    "path": "/api/node-plugins/actions/clone",
+    "role": "api",
+    "scope": "node-plugins:clone",
+    "kind": "write",
+    "controller": "src/modules/node-plugins/node-plugins.controller.ts",
+    "command": "libs/contract/commands/node-plugins/actions/clone-node-plugin.command.ts"
+  },
+  {
+    "id": "NodePluginController_syncNodePlugin",
+    "method": "POST",
+    "path": "/api/node-plugins/actions/sync",
+    "role": "api",
+    "scope": "node-plugins:sync",
+    "kind": "write",
+    "controller": "src/modules/node-plugins/node-plugins.controller.ts",
+    "command": "libs/contract/commands/node-plugins/actions/sync-node-plugin.command.ts"
+  },
+  {
+    "id": "NodePluginController_pluginExecutor",
+    "method": "POST",
+    "path": "/api/node-plugins/executor",
+    "role": "api",
+    "scope": "node-plugins:executor",
+    "kind": "write",
+    "controller": "src/modules/node-plugins/node-plugins.controller.ts",
+    "command": "libs/contract/commands/node-plugins/executor.command.ts"
+  },
+  {
+    "id": "NodeIntegrationController_getAllIntegrations",
+    "method": "GET",
+    "path": "/api/node-integrations",
+    "role": "api",
+    "scope": "node-integrations:list",
+    "kind": "read",
+    "controller": "src/modules/node-integrations/node-integrations.controller.ts",
+    "command": "libs/contract/commands/node-integrations/get-node-integrations.command.ts"
+  },
+  {
+    "id": "NodeIntegrationController_createIntegration",
+    "method": "POST",
+    "path": "/api/node-integrations",
+    "role": "api",
+    "scope": "node-integrations:create",
+    "kind": "write",
+    "controller": "src/modules/node-integrations/node-integrations.controller.ts",
+    "command": "libs/contract/commands/node-integrations/create-node-integration.command.ts"
+  },
+  {
+    "id": "NodeIntegrationController_updateIntegration",
+    "method": "PATCH",
+    "path": "/api/node-integrations",
+    "role": "api",
+    "scope": "node-integrations:update",
+    "kind": "write",
+    "controller": "src/modules/node-integrations/node-integrations.controller.ts",
+    "command": "libs/contract/commands/node-integrations/update-node-integration.command.ts"
+  },
+  {
+    "id": "NodeIntegrationController_getIntegrationByUuid",
+    "method": "GET",
+    "path": "/api/node-integrations/{uuid}",
+    "role": "api",
+    "scope": "node-integrations:get",
+    "kind": "read",
+    "controller": "src/modules/node-integrations/node-integrations.controller.ts",
+    "command": "libs/contract/commands/node-integrations/get-node-integration.command.ts"
+  },
+  {
+    "id": "NodeIntegrationController_deleteIntegration",
+    "method": "DELETE",
+    "path": "/api/node-integrations/{uuid}",
+    "role": "api",
+    "scope": "node-integrations:delete",
+    "kind": "write",
+    "controller": "src/modules/node-integrations/node-integrations.controller.ts",
+    "command": "libs/contract/commands/node-integrations/delete-node-integration.command.ts"
+  },
+  {
+    "id": "HostsController_getHostsTags",
+    "method": "GET",
+    "path": "/api/hosts/tags",
+    "role": "api",
+    "scope": "hosts:list-tags",
+    "kind": "read",
+    "controller": "src/modules/hosts/controllers/hosts.controller.ts",
+    "command": "libs/contract/commands/hosts/tags/get-hosts-tags.command.ts"
+  },
+  {
+    "id": "HostsController_createHost",
+    "method": "POST",
+    "path": "/api/hosts",
+    "role": "api",
+    "scope": "hosts:create",
+    "kind": "write",
+    "controller": "src/modules/hosts/controllers/hosts.controller.ts",
+    "command": "libs/contract/commands/hosts/create.command.ts"
+  },
+  {
+    "id": "HostsController_updateHost",
+    "method": "PATCH",
+    "path": "/api/hosts",
+    "role": "api",
+    "scope": "hosts:update",
+    "kind": "write",
+    "controller": "src/modules/hosts/controllers/hosts.controller.ts",
+    "command": "libs/contract/commands/hosts/update.command.ts"
+  },
+  {
+    "id": "HostsController_getHosts",
+    "method": "GET",
+    "path": "/api/hosts",
+    "role": "api",
+    "scope": "hosts:list",
+    "kind": "read",
+    "controller": "src/modules/hosts/controllers/hosts.controller.ts",
+    "command": "libs/contract/commands/hosts/get-hosts.command.ts"
+  },
+  {
+    "id": "HostsController_getOneHost",
+    "method": "GET",
+    "path": "/api/hosts/{uuid}",
+    "role": "api",
+    "scope": "hosts:get",
+    "kind": "read",
+    "controller": "src/modules/hosts/controllers/hosts.controller.ts",
+    "command": "libs/contract/commands/hosts/get-host.command.ts"
+  },
+  {
+    "id": "HostsController_deleteHost",
+    "method": "DELETE",
+    "path": "/api/hosts/{uuid}",
+    "role": "api",
+    "scope": "hosts:delete",
+    "kind": "write",
+    "controller": "src/modules/hosts/controllers/hosts.controller.ts",
+    "command": "libs/contract/commands/hosts/delete.command.ts"
+  },
+  {
+    "id": "HostsController_cloneHost",
+    "method": "POST",
+    "path": "/api/hosts/actions/clone",
+    "role": "api",
+    "scope": "hosts:clone",
+    "kind": "write",
+    "controller": "src/modules/hosts/controllers/hosts.controller.ts",
+    "command": "libs/contract/commands/hosts/clone.command.ts"
+  },
+  {
+    "id": "HostsController_reorderHosts",
+    "method": "POST",
+    "path": "/api/hosts/actions/reorder",
+    "role": "api",
+    "scope": "hosts:reorder",
+    "kind": "write",
+    "controller": "src/modules/hosts/controllers/hosts.controller.ts",
+    "command": "libs/contract/commands/hosts/reorder.command.ts"
+  },
+  {
+    "id": "HostsBulkActionsController_deleteHosts",
+    "method": "POST",
+    "path": "/api/hosts/bulk/delete",
+    "role": "api",
+    "scope": "hosts:bulk-delete",
+    "kind": "write",
+    "controller": "src/modules/hosts/controllers/hosts-bulk-actions.controller.ts",
+    "command": "libs/contract/commands/hosts/bulk/delete-many-hosts.command.ts"
+  },
+  {
+    "id": "HostsBulkActionsController_disableHosts",
+    "method": "POST",
+    "path": "/api/hosts/bulk/disable",
+    "role": "api",
+    "scope": "hosts:bulk-disable",
+    "kind": "write",
+    "controller": "src/modules/hosts/controllers/hosts-bulk-actions.controller.ts",
+    "command": "libs/contract/commands/hosts/bulk/disable-many-hosts.command.ts"
+  },
+  {
+    "id": "HostsBulkActionsController_enableHosts",
+    "method": "POST",
+    "path": "/api/hosts/bulk/enable",
+    "role": "api",
+    "scope": "hosts:bulk-enable",
+    "kind": "write",
+    "controller": "src/modules/hosts/controllers/hosts-bulk-actions.controller.ts",
+    "command": "libs/contract/commands/hosts/bulk/enable-many-hosts.command.ts"
+  },
+  {
+    "id": "HostsBulkActionsController_setPortToHosts",
+    "method": "PATCH",
+    "path": "/api/hosts/bulk/update",
+    "role": "api",
+    "scope": "hosts:bulk-update",
+    "kind": "write",
+    "controller": "src/modules/hosts/controllers/hosts-bulk-actions.controller.ts",
+    "command": "libs/contract/commands/hosts/bulk/update-many-hosts.command.ts"
+  },
+  {
+    "id": "BandwidthStatsNodesController_getNodeUsage",
+    "method": "POST",
+    "path": "/api/bandwidth-stats/nodes/usage",
+    "role": "api",
+    "scope": "bandwidth-stats:node-usage",
+    "kind": "read",
+    "controller": "src/modules/nodes-user-usage-history/bandwidth-stats-nodes.controller.ts",
+    "command": "libs/contract/commands/bandwidth-stats/nodes/get-node-usage.command.ts"
+  },
+  {
+    "id": "BandwidthStatsNodesController_getStatsNodeUsersUsage",
+    "method": "GET",
+    "path": "/api/bandwidth-stats/nodes/{uuid}/users",
+    "role": "api",
+    "scope": "bandwidth-stats:node-users-usage",
+    "kind": "read",
+    "controller": "src/modules/nodes-user-usage-history/bandwidth-stats-nodes.controller.ts",
+    "command": "libs/contract/commands/bandwidth-stats/nodes/get-stats-node-users-usage.command.ts"
+  },
+  {
+    "id": "BandwidthStatsNodesController_getStatsNodesUsersUsage",
+    "method": "POST",
+    "path": "/api/bandwidth-stats/nodes/users",
+    "role": "api",
+    "scope": "bandwidth-stats:nodes-users-usage",
+    "kind": "read",
+    "controller": "src/modules/nodes-user-usage-history/bandwidth-stats-nodes.controller.ts",
+    "command": "libs/contract/commands/bandwidth-stats/nodes/get-stats-nodes-users-usage.command.ts"
+  },
+  {
+    "id": "BandwidthStatsUsersController_getStatsNodesUsage",
+    "method": "GET",
+    "path": "/api/bandwidth-stats/users/{userId}",
+    "role": "api",
+    "scope": "bandwidth-stats:user-usage",
+    "kind": "read",
+    "controller": "src/modules/nodes-user-usage-history/bandwidth-stats-users.controller.ts",
+    "command": "libs/contract/commands/bandwidth-stats/users/get-stats-user-usage.command.ts"
+  },
+  {
+    "id": "HwidUserDevicesController_getAllUsers",
+    "method": "GET",
+    "path": "/api/hwid/devices",
+    "role": "api",
+    "scope": "hwid-user-devices:list",
+    "kind": "read",
+    "controller": "src/modules/hwid-user-devices/hwid-user-devices.controller.ts",
+    "command": "libs/contract/commands/hwid/get-hwid-devices.command.ts"
+  },
+  {
+    "id": "HwidUserDevicesController_createUserHwidDevice",
+    "method": "POST",
+    "path": "/api/hwid/devices",
+    "role": "api",
+    "scope": "hwid-user-devices:create",
+    "kind": "write",
+    "controller": "src/modules/hwid-user-devices/hwid-user-devices.controller.ts",
+    "command": "libs/contract/commands/hwid/create-user-hwid-device.command.ts"
+  },
+  {
+    "id": "HwidUserDevicesController_deleteUserHwidDevice",
+    "method": "POST",
+    "path": "/api/hwid/devices/delete",
+    "role": "api",
+    "scope": "hwid-user-devices:delete",
+    "kind": "write",
+    "controller": "src/modules/hwid-user-devices/hwid-user-devices.controller.ts",
+    "command": "libs/contract/commands/hwid/delete-user-hwid-device.command.ts"
+  },
+  {
+    "id": "HwidUserDevicesController_deleteAllUserHwidDevices",
+    "method": "POST",
+    "path": "/api/hwid/devices/delete-all",
+    "role": "api",
+    "scope": "hwid-user-devices:delete-all",
+    "kind": "write",
+    "controller": "src/modules/hwid-user-devices/hwid-user-devices.controller.ts",
+    "command": "libs/contract/commands/hwid/delete-all-user-hwid-devices.command.ts"
+  },
+  {
+    "id": "HwidUserDevicesController_getHwidDevicesStats",
+    "method": "GET",
+    "path": "/api/hwid/devices/stats",
+    "role": "api",
+    "scope": "hwid-user-devices:stats",
+    "kind": "read",
+    "controller": "src/modules/hwid-user-devices/hwid-user-devices.controller.ts",
+    "command": "libs/contract/commands/hwid/get-hwid-devices-stats.command.ts"
+  },
+  {
+    "id": "HwidUserDevicesController_getTopUsersByHwidDevices",
+    "method": "GET",
+    "path": "/api/hwid/devices/top-users",
+    "role": "api",
+    "scope": "hwid-user-devices:top-users",
+    "kind": "read",
+    "controller": "src/modules/hwid-user-devices/hwid-user-devices.controller.ts",
+    "command": "libs/contract/commands/hwid/get-top-users-by-hwid-devices.command.ts"
+  },
+  {
+    "id": "HwidUserDevicesController_getUserHwidDevices",
+    "method": "GET",
+    "path": "/api/hwid/devices/{userId}",
+    "role": "api",
+    "scope": "hwid-user-devices:list-by-user",
+    "kind": "read",
+    "controller": "src/modules/hwid-user-devices/hwid-user-devices.controller.ts",
+    "command": "libs/contract/commands/hwid/get-user-hwid-devices.command.ts"
+  },
+  {
+    "id": "NodesUsageHistoryController_getStatsNodesUsage",
+    "method": "GET",
+    "path": "/api/bandwidth-stats/nodes",
+    "role": "api",
+    "scope": "bandwidth-stats:nodes-usage",
+    "kind": "read",
+    "controller": "src/modules/nodes-usage-history/nodes-usage-history.controller.ts",
+    "command": "libs/contract/commands/bandwidth-stats/nodes/get-stats-nodes-usage.command.ts"
+  },
+  {
+    "id": "InfraBillingController_getInfraProviders",
+    "method": "GET",
+    "path": "/api/infra-billing/providers",
+    "role": "api",
+    "scope": "infra-billing:list-providers",
+    "kind": "read",
+    "controller": "src/modules/infra-billing/infra-billing.controller.ts",
+    "command": "libs/contract/commands/infra-billing/get-infra-providers.command.ts"
+  },
+  {
+    "id": "InfraBillingController_createInfraProvider",
+    "method": "POST",
+    "path": "/api/infra-billing/providers",
+    "role": "api",
+    "scope": "infra-billing:create-provider",
+    "kind": "write",
+    "controller": "src/modules/infra-billing/infra-billing.controller.ts",
+    "command": "libs/contract/commands/infra-billing/create-infra-provider.command.ts"
+  },
+  {
+    "id": "InfraBillingController_updateInfraProvider",
+    "method": "PATCH",
+    "path": "/api/infra-billing/providers",
+    "role": "api",
+    "scope": "infra-billing:update-provider",
+    "kind": "write",
+    "controller": "src/modules/infra-billing/infra-billing.controller.ts",
+    "command": "libs/contract/commands/infra-billing/update-infra-provider.command.ts"
+  },
+  {
+    "id": "InfraBillingController_getInfraProvider",
+    "method": "GET",
+    "path": "/api/infra-billing/providers/{uuid}",
+    "role": "api",
+    "scope": "infra-billing:get-provider",
+    "kind": "read",
+    "controller": "src/modules/infra-billing/infra-billing.controller.ts",
+    "command": "libs/contract/commands/infra-billing/get-infra-provider.command.ts"
+  },
+  {
+    "id": "InfraBillingController_delteInfraProvider",
+    "method": "DELETE",
+    "path": "/api/infra-billing/providers/{uuid}",
+    "role": "api",
+    "scope": "infra-billing:delete-provider",
+    "kind": "write",
+    "controller": "src/modules/infra-billing/infra-billing.controller.ts",
+    "command": "libs/contract/commands/infra-billing/delete-infra-provider.command.ts"
+  },
+  {
+    "id": "InfraBillingController_createInfraBillingRecord",
+    "method": "POST",
+    "path": "/api/infra-billing/history",
+    "role": "api",
+    "scope": "infra-billing:create-bill-record",
+    "kind": "write",
+    "controller": "src/modules/infra-billing/infra-billing.controller.ts",
+    "command": "libs/contract/commands/infra-billing/create-bill-record.command.ts"
+  },
+  {
+    "id": "InfraBillingController_getInfraBillingRecords",
+    "method": "GET",
+    "path": "/api/infra-billing/history",
+    "role": "api",
+    "scope": "infra-billing:list-bill-records",
+    "kind": "read",
+    "controller": "src/modules/infra-billing/infra-billing.controller.ts",
+    "command": "libs/contract/commands/infra-billing/get-bill-records.command.ts"
+  },
+  {
+    "id": "InfraBillingController_deleteInfraBillingRecord",
+    "method": "DELETE",
+    "path": "/api/infra-billing/history/{uuid}",
+    "role": "api",
+    "scope": "infra-billing:delete-bill-record",
+    "kind": "write",
+    "controller": "src/modules/infra-billing/infra-billing.controller.ts",
+    "command": "libs/contract/commands/infra-billing/delete-bill-record.command.ts"
+  },
+  {
+    "id": "InfraBillingController_getBillingNodes",
+    "method": "GET",
+    "path": "/api/infra-billing/nodes",
+    "role": "api",
+    "scope": "infra-billing:list-billing-nodes",
+    "kind": "read",
+    "controller": "src/modules/infra-billing/infra-billing.controller.ts",
+    "command": "libs/contract/commands/infra-billing/get-billing-nodes.command.ts"
+  },
+  {
+    "id": "InfraBillingController_updateInfraBillingNode",
+    "method": "PATCH",
+    "path": "/api/infra-billing/nodes",
+    "role": "api",
+    "scope": "infra-billing:update-billing-node",
+    "kind": "write",
+    "controller": "src/modules/infra-billing/infra-billing.controller.ts",
+    "command": "libs/contract/commands/infra-billing/update-billing-node.command.ts"
+  },
+  {
+    "id": "InfraBillingController_createInfraBillingNode",
+    "method": "POST",
+    "path": "/api/infra-billing/nodes",
+    "role": "api",
+    "scope": "infra-billing:create-billing-node",
+    "kind": "write",
+    "controller": "src/modules/infra-billing/infra-billing.controller.ts",
+    "command": "libs/contract/commands/infra-billing/create-billing-node.command.ts"
+  },
+  {
+    "id": "InfraBillingController_deleteInfraBillingNode",
+    "method": "DELETE",
+    "path": "/api/infra-billing/nodes/{uuid}",
+    "role": "api",
+    "scope": "infra-billing:delete-billing-node",
+    "kind": "write",
+    "controller": "src/modules/infra-billing/infra-billing.controller.ts",
+    "command": "libs/contract/commands/infra-billing/delete-billing-node.command.ts"
+  },
+  {
+    "id": "UserSubscriptionRequestHistoryController_getSubscriptionRequestHistory",
+    "method": "GET",
+    "path": "/api/subscription-request-history",
+    "role": "api",
+    "scope": "subscription-request-history:list",
+    "kind": "read",
+    "controller": "src/modules/user-subscription-request-history/user-subscription-request-history.controller.ts",
+    "command": "libs/contract/commands/subscription-request-history/get-subscription-request-history.command.ts"
+  },
+  {
+    "id": "UserSubscriptionRequestHistoryController_getSubscriptionRequestHistoryStats",
+    "method": "GET",
+    "path": "/api/subscription-request-history/stats",
+    "role": "api",
+    "scope": "subscription-request-history:stats",
+    "kind": "read",
+    "controller": "src/modules/user-subscription-request-history/user-subscription-request-history.controller.ts",
+    "command": "libs/contract/commands/subscription-request-history/get-subscription-request-history-stats.command.ts"
+  },
+  {
+    "id": "SystemController_getMetadata",
+    "method": "GET",
+    "path": "/api/system/metadata",
+    "role": "api",
+    "scope": "system:metadata",
+    "kind": "read",
+    "controller": "src/modules/system/system.controller.ts",
+    "command": "libs/contract/commands/system/get-metadata.command.ts"
+  },
+  {
+    "id": "SystemController_getConfiguration",
+    "method": "GET",
+    "path": "/api/system/configuration",
+    "role": "api",
+    "scope": "system:configuration",
+    "kind": "read",
+    "controller": "src/modules/system/system.controller.ts",
+    "command": "libs/contract/commands/system/get-configuration.command.ts"
+  },
+  {
+    "id": "SystemController_getStats",
+    "method": "GET",
+    "path": "/api/system/stats",
+    "role": "api",
+    "scope": "system:stats",
+    "kind": "read",
+    "controller": "src/modules/system/system.controller.ts",
+    "command": "libs/contract/commands/system/get-stats.command.ts"
+  },
+  {
+    "id": "SystemController_getBandwidthStats",
+    "method": "GET",
+    "path": "/api/system/stats/bandwidth",
+    "role": "api",
+    "scope": "system:bandwidth-stats",
+    "kind": "read",
+    "controller": "src/modules/system/system.controller.ts",
+    "command": "libs/contract/commands/system/get-bandwidth-stats.command.ts"
+  },
+  {
+    "id": "SystemController_getNodesStatistics",
+    "method": "GET",
+    "path": "/api/system/stats/nodes",
+    "role": "api",
+    "scope": "system:nodes-statistics",
+    "kind": "read",
+    "controller": "src/modules/system/system.controller.ts",
+    "command": "libs/contract/commands/system/get-nodes-statistics.ts"
+  },
+  {
+    "id": "SystemController_getRemnawaveHealth",
+    "method": "GET",
+    "path": "/api/system/health",
+    "role": "api",
+    "scope": "system:remnawave-health",
+    "kind": "read",
+    "controller": "src/modules/system/system.controller.ts",
+    "command": "libs/contract/commands/system/get-remnawave-health.command.ts"
+  },
+  {
+    "id": "SystemController_getNodesMetrics",
+    "method": "GET",
+    "path": "/api/system/nodes/metrics",
+    "role": "api",
+    "scope": "system:nodes-metrics",
+    "kind": "read",
+    "controller": "src/modules/system/system.controller.ts",
+    "command": "libs/contract/commands/system/get-nodes-metrics.command.ts"
+  },
+  {
+    "id": "SystemController_getX25519Keypairs",
+    "method": "GET",
+    "path": "/api/system/tools/x25519/generate",
+    "role": "api",
+    "scope": "system:generate-x25519",
+    "kind": "read",
+    "controller": "src/modules/system/system.controller.ts",
+    "command": "libs/contract/commands/system/tools/generate-x25519.command.ts"
+  },
+  {
+    "id": "SystemController_debugSrrMatcher",
+    "method": "POST",
+    "path": "/api/system/testers/srr-matcher",
+    "role": "api",
+    "scope": "system:test-srr-matcher",
+    "kind": "write",
+    "controller": "src/modules/system/system.controller.ts",
+    "command": "libs/contract/commands/system/testers/test-srr-matcher.command.ts"
+  },
+  {
+    "id": "SystemController_getRecap",
+    "method": "GET",
+    "path": "/api/system/stats/recap",
+    "role": "api",
+    "scope": "system:recap",
+    "kind": "read",
+    "controller": "src/modules/system/system.controller.ts",
+    "command": "libs/contract/commands/system/get-recap.command.ts"
+  },
+  {
+    "id": "SystemController_getStatsDigest",
+    "method": "GET",
+    "path": "/api/system/stats/digest",
+    "role": "api",
+    "scope": "system:digest",
+    "kind": "read",
+    "controller": "src/modules/system/system.controller.ts",
+    "command": "libs/contract/commands/system/get-stats-digest.command.ts"
+  },
+  {
+    "id": "SystemController_getHttpStats",
+    "method": "GET",
+    "path": "/api/system/stats/http",
+    "role": "api",
+    "scope": "system:http",
+    "kind": "read",
+    "controller": "src/modules/system/system.controller.ts",
+    "command": "libs/contract/commands/system/get-http-stats.command.ts"
+  },
+  {
+    "id": "SubscriptionSettingsController_getSettings",
+    "method": "GET",
+    "path": "/api/subscription-settings",
+    "role": "api",
+    "scope": "subscription-settings:get",
+    "kind": "read",
+    "controller": "src/modules/subscription-settings/subscription-settings.controller.ts",
+    "command": "libs/contract/commands/subscription-settings/get-subscription-settings.command.ts"
+  },
+  {
+    "id": "SubscriptionSettingsController_updateSettings",
+    "method": "PATCH",
+    "path": "/api/subscription-settings",
+    "role": "api",
+    "scope": "subscription-settings:update",
+    "kind": "write",
+    "controller": "src/modules/subscription-settings/subscription-settings.controller.ts",
+    "command": "libs/contract/commands/subscription-settings/update-subscription-settings.command.ts"
+  },
+  {
+    "id": "ConnectionsController_connectionsByUser",
+    "method": "POST",
+    "path": "/api/connections/by-user/{userId}",
+    "role": "api",
+    "scope": "connections:by-user",
+    "kind": "read",
+    "controller": "src/modules/connections/connections.controller.ts",
+    "command": "libs/contract/commands/connections/connections-by-user.command.ts"
+  },
+  {
+    "id": "ConnectionsController_connectionsByUserResult",
+    "method": "GET",
+    "path": "/api/connections/by-user/{jobId}",
+    "role": "api",
+    "scope": "connections:by-user-result",
+    "kind": "read",
+    "controller": "src/modules/connections/connections.controller.ts",
+    "command": "libs/contract/commands/connections/connections-by-user-result.command.ts"
+  },
+  {
+    "id": "ConnectionsController_dropConnections",
+    "method": "POST",
+    "path": "/api/connections/drop",
+    "role": "api",
+    "scope": "connections:drop",
+    "kind": "write",
+    "controller": "src/modules/connections/connections.controller.ts",
+    "command": "libs/contract/commands/connections/drop-connections.command.ts"
+  },
+  {
+    "id": "ConnectionsController_connectionsByNode",
+    "method": "POST",
+    "path": "/api/connections/by-node/{nodeUuid}",
+    "role": "api",
+    "scope": "connections:by-node",
+    "kind": "read",
+    "controller": "src/modules/connections/connections.controller.ts",
+    "command": "libs/contract/commands/connections/connections-by-node.command.ts"
+  },
+  {
+    "id": "ConnectionsController_connectionsByNodeResult",
+    "method": "GET",
+    "path": "/api/connections/by-node/{jobId}",
+    "role": "api",
+    "scope": "connections:by-node-result",
+    "kind": "read",
+    "controller": "src/modules/connections/connections.controller.ts",
+    "command": "libs/contract/commands/connections/connections-by-node-result.command.ts"
+  },
+  {
+    "id": "ConnectionsController_geocheckByNode",
+    "method": "POST",
+    "path": "/api/connections/geocheck/{nodeUuid}",
+    "role": "api",
+    "scope": "connections:geocheck",
+    "kind": "read",
+    "controller": "src/modules/connections/connections.controller.ts",
+    "command": "libs/contract/commands/connections/geocheck-by-node.command.ts"
+  },
+  {
+    "id": "ConnectionsController_geocheckByNodeResult",
+    "method": "GET",
+    "path": "/api/connections/geocheck/{jobId}",
+    "role": "api",
+    "scope": "connections:geocheck-result",
+    "kind": "read",
+    "controller": "src/modules/connections/connections.controller.ts",
+    "command": "libs/contract/commands/connections/geocheck-by-node-result.command.ts"
+  },
+  {
+    "id": "MetadataController_getUserMetadata",
+    "method": "GET",
+    "path": "/api/metadata/user/{userId}",
+    "role": "api",
+    "scope": "metadata:get-user",
+    "kind": "read",
+    "controller": "src/modules/metadata/metadata.controller.ts",
+    "command": "libs/contract/commands/metadata/user/get-user-metadata.command.ts"
+  },
+  {
+    "id": "MetadataController_upsertUserMetadata",
+    "method": "PUT",
+    "path": "/api/metadata/user/{userId}",
+    "role": "api",
+    "scope": "metadata:upsert-user",
+    "kind": "write",
+    "controller": "src/modules/metadata/metadata.controller.ts",
+    "command": "libs/contract/commands/metadata/user/upsert-user-metadata.command.ts"
+  },
+  {
+    "id": "MetadataController_getNodeMetadata",
+    "method": "GET",
+    "path": "/api/metadata/node/{uuid}",
+    "role": "api",
+    "scope": "metadata:get-node",
+    "kind": "read",
+    "controller": "src/modules/metadata/metadata.controller.ts",
+    "command": "libs/contract/commands/metadata/node/get-node-metadata.command.ts"
+  },
+  {
+    "id": "MetadataController_upsertNodeMetadata",
+    "method": "PUT",
+    "path": "/api/metadata/node/{uuid}",
+    "role": "api",
+    "scope": "metadata:upsert-node",
+    "kind": "write",
+    "controller": "src/modules/metadata/metadata.controller.ts",
+    "command": "libs/contract/commands/metadata/node/upsert-node-metadata.command.ts"
+  }
+]
