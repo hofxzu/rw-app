@@ -22,6 +22,7 @@ class NotificationRulesTest {
     private val offsets=mutableListOf<Int>()
     private var nodeFault:Fault?=null
     private var failAt:Int?=null
+    private var pageFault=Fault.SERVER
     private var serverPageSize=ALERT_PAGE_SIZE
     private val api=object:Gateway {
         override suspend fun exchange(method:String,path:String,query:Map<String,String>,body:JsonElement?):JsonElement {
@@ -35,7 +36,7 @@ class NotificationRulesTest {
             val start=query.getValue("start").toInt()
             check(query==UserFilter(start=start,desc=false).query(size=100))
             offsets+=start
-            if(start==failAt)throw Problem(Fault.SERVER)
+            if(start==failAt)throw Problem(pageFault)
             return buildJsonObject {
                 put("users",JsonArray(users.drop(start).take(serverPageSize)))
                 put("total",users.size)
@@ -198,12 +199,12 @@ class NotificationRulesTest {
     }
 
     @Test fun errorsNeverFabricateTransitionsOrRetryInALoop()=runTest {
-        nodeFault=Fault.FORBIDDEN
+        nodeFault=Fault.MISSING
         val partial=api.pollAlerts(settings,0,now)
-        assertEquals(Fault.FORBIDDEN,partial.fault)
+        assertEquals(Fault.MISSING,partial.fault)
         assertTrue(partial.samples.all { it.topic!=AlertTopic.NODES })
         offsets.clear()
-        for(fault in listOf(Fault.RATE_LIMIT,Fault.UNAUTHORIZED,Fault.SESSION_EXPIRED,Fault.CERTIFICATE)) {
+        for(fault in listOf(Fault.RATE_LIMIT,Fault.UNAUTHORIZED,Fault.FORBIDDEN,Fault.SESSION_EXPIRED,Fault.CERTIFICATE)) {
             nodeFault=fault
             assertEquals(fault,(runCatching { events(settings) }.exceptionOrNull() as Problem).fault)
         }
@@ -217,5 +218,16 @@ class NotificationRulesTest {
             api.pollAlerts(usersOnly,0,now) { throw CancellationException() }
         }.exceptionOrNull() is CancellationException)
         assertEquals(listOf(0,0),offsets)
+    }
+
+    @Test fun deniedSecondPageStopsEvenIfAnEarlierRouteWasMalformed()=runTest {
+        nodeFault=Fault.FORMAT
+        users=(1..200).map { user.withFields("id" to JsonPrimitive(it)) }
+        failAt=100
+        pageFault=Fault.FORBIDDEN
+        val error=runCatching { api.pollAlerts(settings,0,now) }.exceptionOrNull() as Problem
+        assertEquals(Fault.FORBIDDEN,error.fault)
+        assertTrue(error.fault.stopsMonitoring)
+        assertEquals(listOf(0,100),offsets)
     }
 }

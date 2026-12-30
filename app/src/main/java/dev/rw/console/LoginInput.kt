@@ -17,6 +17,7 @@ class LoginInput private constructor(
     private val keyProfile:Profile?
 ) {
     val canSave get()=keyProfile!=null
+    internal val alertAccount get()=AlertAccount.from(keyProfile)
     override fun toString()="LoginInput(redacted)"
     suspend fun authenticate(http:OkHttpClient.Builder) =
         keyProfile?.let { HttpsGateway(it,http) } ?: HttpsGateway.login(address,username,secret,http)

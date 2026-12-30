@@ -131,6 +131,9 @@ private suspend fun Gateway.nodeSamples():List<AlertSample> {
 internal const val ALERT_PAGE_SIZE=100
 internal const val ALERT_PAGES=8
 
+internal val Fault.stopsMonitoring get()=this==Fault.UNAUTHORIZED || this==Fault.FORBIDDEN ||
+    this==Fault.SESSION_EXPIRED || this==Fault.ADMIN_RESTRICTED || this==Fault.TOKEN
+
 internal data class AlertPoll(
     val samples:List<AlertSample>,
     val nextStart:Int,
@@ -152,7 +155,7 @@ internal suspend fun Gateway.pollAlerts(
         try {
             samples+=nodeSamples()
         } catch(e:Problem) {
-            if(e.fault !in setOf(Fault.FORBIDDEN,Fault.FORMAT,Fault.MISSING))throw e
+            if(e.fault !in setOf(Fault.FORMAT,Fault.MISSING))throw e
             fault=e.fault
         }
     }
@@ -181,7 +184,7 @@ internal suspend fun Gateway.pollAlerts(
                 offset=page.nextOffset()
             }
         } catch(e:Problem) {
-            if(e.fault in setOf(Fault.UNAUTHORIZED,Fault.SESSION_EXPIRED,Fault.ADMIN_RESTRICTED))throw e
+            if(e.fault.stopsMonitoring)throw e
             fault=e.fault
         }
     }
