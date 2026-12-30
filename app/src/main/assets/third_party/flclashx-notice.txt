@@ -1,4 +1,5 @@
-FlClashX navigation dock motion, https://github.com/flclashx/FlClashX
+Original navigation dock: FlClash, https://github.com/concord-net/FlClash (GPL-3.0).
+Direct source: FlClashX navigation dock motion, https://github.com/flclashx/FlClashX
 Source: lib/ui/navigation_dock.dart at commit 64d0ef0b758f6b466478cd9b38611c569b483133.
 License: GNU General Public License version 3 (see flclashx-gpl-3.txt).
 The motion module was translated and adapted to Jetpack Compose on 2026-12-23; native rendering/interaction and the original application are retained. RW App is distributed under GPL-3.0-only; provide the corresponding Kotlin source and build instructions when redistributing an APK. See the project LICENSE and THIRD-PARTY-NOTICES.md.
