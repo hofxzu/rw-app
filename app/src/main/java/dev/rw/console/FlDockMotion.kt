@@ -1,5 +1,6 @@
 /* Native Kotlin port of FlClashX navigation dock motion (GPL-3.0).
- * Upstream: https://github.com/flclashx/FlClashX/blob/64d0ef0b758f6b466478cd9b38611c569b483133/lib/ui/navigation_dock.dart
+ * Original dock: https://github.com/concord-net/FlClash (GPL-3.0).
+ * Port source: https://github.com/flclashx/FlClashX/blob/64d0ef0b758f6b466478cd9b38611c569b483133/lib/ui/navigation_dock.dart
  * Ported 2026-12-23: mathematical spring solution, slot geometry, press/drag/release, lift and jelly.
  * See assets/third_party/flclashx-notice.txt and flclashx-gpl-3.txt.
  */

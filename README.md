@@ -5,7 +5,11 @@
   <p>Русский · <a href="README.en.md">English</a></p>
   <a href="https://github.com/hofxzu/rw-app/releases/latest"><img alt="Скачать APK" src="https://img.shields.io/badge/Скачать_APK-8B5CF6?style=for-the-badge&logo=github&logoColor=white"></a>
   <a href="LICENSE"><img alt="GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-555555?style=for-the-badge&logo=opensourceinitiative&logoColor=white"></a>
-  <p>Android 8.0+ · Kotlin · Jetpack Compose</p>
+  <p>
+    <a href="https://developer.android.com/"><img alt="Android 8.0+" width="111" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white"></a>
+    <a href="https://kotlinlang.org/"><img alt="Kotlin" width="61" src="https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white"></a>
+    <a href="https://developer.android.com/compose"><img alt="Jetpack Compose" width="130" src="https://img.shields.io/badge/Jetpack_Compose-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white"></a>
+  </p>
 </div>
 
 **RW App** — неофициальный Android-клиент для администрирования [Remnawave](https://github.com/remnawave). Управляйте пользователями, нодами и подписками, наблюдайте за состоянием инфраструктуры и меняйте конфигурацию панели прямо с телефона. Приложение с открытым исходным кодом и без необходимости открывать веб-панель.
@@ -100,7 +104,7 @@
 
 ## 🤝 Благодарности
 
-Спасибо [Remnawave](https://github.com/remnawave) за панель и [FlClashX](https://github.com/flclashx/FlClashX) за код анимации нижней панели, адаптированный для RW App.
+Спасибо [Remnawave](https://github.com/remnawave) за панель и [FlClash](https://github.com/concord-net/FlClash) / [FlClashX](https://github.com/flclashx/FlClashX) за код анимации нижней панели, адаптированный для RW App.
 
 ## 📄 Лицензия
 

@@ -5,7 +5,11 @@
   <p><a href="README.md">Русский</a> · English</p>
   <a href="https://github.com/hofxzu/rw-app/releases/latest"><img alt="Download APK" src="https://img.shields.io/badge/Download_APK-8B5CF6?style=for-the-badge&logo=github&logoColor=white"></a>
   <a href="LICENSE"><img alt="GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-555555?style=for-the-badge&logo=opensourceinitiative&logoColor=white"></a>
-  <p>Android 8.0+ · Kotlin · Jetpack Compose</p>
+  <p>
+    <a href="https://developer.android.com/"><img alt="Android 8.0+" width="117" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white"></a>
+    <a href="https://kotlinlang.org/"><img alt="Kotlin" width="64" src="https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white"></a>
+    <a href="https://developer.android.com/compose"><img alt="Jetpack Compose" width="137" src="https://img.shields.io/badge/Jetpack_Compose-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white"></a>
+  </p>
 </div>
 
 **RW App** is an unofficial Android administration client for [Remnawave](https://github.com/remnawave). Manage users, nodes and subscriptions, track infrastructure status and change panel configuration directly from your phone. Open source, with no need to open a web dashboard.
@@ -100,7 +104,7 @@ Found a bug or have an idea? Open an [issue](https://github.com/hofxzu/rw-app/is
 
 ## 🤝 Credits
 
-Thanks to [Remnawave](https://github.com/remnawave) for the panel, and to [FlClashX](https://github.com/flclashx/FlClashX) for the bottom navigation animation code adapted for RW App.
+Thanks to [Remnawave](https://github.com/remnawave) for the panel, and to [FlClash](https://github.com/concord-net/FlClash) / [FlClashX](https://github.com/flclashx/FlClashX) for the bottom navigation animation code adapted for RW App.
 
 ## 📄 License
 
