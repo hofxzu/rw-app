@@ -145,6 +145,10 @@ class NotificationRulesTest {
         usage(JsonPrimitive(101),reset=now)
         assertEquals(listOf(100),events(config))
         assertTrue(events(config).isEmpty())
+        usage(JsonPrimitive(0),reset=now.minus(1,DAYS))
+        assertTrue(events(config).isEmpty())
+        usage(JsonPrimitive(101),reset=now)
+        assertTrue(events(config).isEmpty())
         usage(JsonPrimitive(0),reset=now)
         assertTrue(events(config).isEmpty())
         usage(JsonPrimitive(115),reset=now)
@@ -199,8 +203,10 @@ class NotificationRulesTest {
         assertEquals(Fault.FORBIDDEN,partial.fault)
         assertTrue(partial.samples.all { it.topic!=AlertTopic.NODES })
         offsets.clear()
-        nodeFault=Fault.RATE_LIMIT
-        assertEquals(Fault.RATE_LIMIT,(runCatching { events(settings) }.exceptionOrNull() as Problem).fault)
+        for(fault in listOf(Fault.RATE_LIMIT,Fault.UNAUTHORIZED,Fault.SESSION_EXPIRED,Fault.CERTIFICATE)) {
+            nodeFault=fault
+            assertEquals(fault,(runCatching { events(settings) }.exceptionOrNull() as Problem).fault)
+        }
         assertTrue(offsets.isEmpty())
         users=listOf(user,user)
         assertEquals(Fault.FORMAT,api.pollAlerts(usersOnly,0,now).fault)

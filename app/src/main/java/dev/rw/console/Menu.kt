@@ -107,6 +107,12 @@ import kotlinx.serialization.json.*
         item { SettingsPanel {
             Heading(if(m.demo)tr("Автономное демо","Offline demo") else tr("Подключение","Connection"))
             Small(if(m.demo) tr("Синтетические данные · без сети","Fictional data · offline") else "HTTPS · ${m.panelVersionLabel}")
+            ActionLine(tr("Уведомления","Notifications"),Icons.Outlined.Notifications,tag="notifications",
+                enabled=!m.demo && m.session==SessionKind.API,note=when {
+                    m.demo -> tr("Недоступны в демо","Unavailable in demo")
+                    m.notifications.settings.enabled -> tr("Включены","On")
+                    else -> tr("Выключены","Off")
+                }) { m.go(Screen.NOTIFICATIONS) }
             if(!m.demo && m.stored) ActionLine(tr("Заблокировать","Lock"),Icons.Outlined.Lock,onClick=m::lock)
             ActionLine(logoutLabel(m),Icons.AutoMirrored.Outlined.ExitToApp,palette.error,tag="profile-logout",onClick=logout)
         } }

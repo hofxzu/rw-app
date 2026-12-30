@@ -36,6 +36,9 @@ class ProfileLock {
         val since=leftAt ?: return false
         return now-since !in 0L until GRACE
     }
+    // A read must not resume a session or extend its original deadline.
+    internal fun allowsBackgroundRead(now:Long,sameEnrollment:Boolean)=
+        granted && away && sameEnrollment && !expired(now)
     fun resume(now:Long,sameEnrollment:Boolean):Boolean {
         if(!granted || !sameEnrollment || expired(now)) {
             reset(true)

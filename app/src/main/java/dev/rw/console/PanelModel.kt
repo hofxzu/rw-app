@@ -8,13 +8,15 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 
-enum class Screen { HOME, USERS, NODES, MORE, USER, NODE, CATALOG, RECORD, HWID_INSPECTOR, SRH_INSPECTOR, SESSIONS_EXPLORER, SUBSCRIPTION_SETTINGS, INFRA_BILLING, SYSTEM_STATISTICS, RECAP, SQUAD_USAGE, SQUAD_NODES, GROUP_USAGE, USER_USAGE, NODE_USAGE, ALL_USAGE, USER_METADATA, NODE_METADATA, TORRENT_REPORTS, PROFILE_COMPUTED, SYSTEM_CONFIGURATION, KEY_TOOLS, NODE_GEOCHECK }
+enum class Screen { HOME, USERS, NODES, MORE, USER, NODE, CATALOG, RECORD, HWID_INSPECTOR, SRH_INSPECTOR, SESSIONS_EXPLORER, SUBSCRIPTION_SETTINGS, INFRA_BILLING, SYSTEM_STATISTICS, RECAP, SQUAD_USAGE, SQUAD_NODES, GROUP_USAGE, USER_USAGE, NODE_USAGE, ALL_USAGE, USER_METADATA, NODE_METADATA, TORRENT_REPORTS, PROFILE_COMPUTED, SYSTEM_CONFIGURATION, KEY_TOOLS, NODE_GEOCHECK, NOTIFICATIONS }
 internal val inspectorScreens=setOf(Screen.HWID_INSPECTOR,Screen.SRH_INSPECTOR,Screen.TORRENT_REPORTS,Screen.SESSIONS_EXPLORER)
 private val sensitiveToolScreens=inspectorScreens+setOf(Screen.SUBSCRIPTION_SETTINGS,Screen.INFRA_BILLING,Screen.SYSTEM_STATISTICS,Screen.RECAP,Screen.SQUAD_USAGE,Screen.SQUAD_NODES,Screen.GROUP_USAGE,Screen.USER_USAGE,Screen.NODE_USAGE,Screen.ALL_USAGE,Screen.USER_METADATA,Screen.NODE_METADATA,Screen.PROFILE_COMPUTED,Screen.SYSTEM_CONFIGURATION,Screen.KEY_TOOLS,Screen.NODE_GEOCHECK)
 enum class Appearance { SYSTEM, DARK, OLED, LIGHT }
 class PanelModel internal constructor(
-    application: Application, private val http: () -> okhttp3.OkHttpClient.Builder
+    application:Application,private val http:()->okhttp3.OkHttpClient.Builder,notificationSystem:NotificationSystem
 ) : AndroidViewModel(application) {
+    internal constructor(application:Application,http:()->okhttp3.OkHttpClient.Builder):
+        this(application,http,AndroidNotifications(application))
     constructor(application: Application):this(application,::defaultHttp)
     private var expiry: Job? = null
     var session by mutableStateOf<SessionKind?>(null)
@@ -101,6 +103,45 @@ class PanelModel internal constructor(
     val panelVersionLabel:String get()=panelEdition?.let { "${it.label} · $PANEL_VERSION" }.orEmpty()
     var stored by mutableStateOf(vault.exists)
         private set
+    internal val notifications=PanelNotifications(application,viewModelScope,::notificationGateway,{russian},notificationSystem) {
+        reset(forgetAlerts=true)
+        error=it
+    }
+    internal var notificationTap by mutableStateOf<String?>(null)
+
+    private fun sameEnrollment(enrolled:Boolean)=enrolled && stored && watchingEnrollment && vault.sameEnrollment()
+
+    private fun notificationGateway():Gateway? {
+        if(!connected || demo || session!=SessionKind.API)return null
+        if(covered) {
+            val same=sameEnrollment(getApplication<Application>().hasStrongBiometrics())
+            if(!localLock.allowsBackgroundRead(SystemClock.elapsedRealtime(),same))return null
+        }
+        return gateway
+    }
+
+    internal fun openNotification() {
+        if(!connected || covered || busy || writing || form!=null)return
+        val action=notificationTap ?: return
+        notificationTap=null
+        val target=notifications.consume(action) ?: return
+        val id=target.id
+        if(target.topic==AlertTopic.NODES) {
+            nodeTerm=""
+            nodeTag=null
+            nodeStatus=""
+            go(if(id==null)Screen.NODES else Screen.NODE,id.orEmpty())
+        } else {
+            filter=UserFilter()
+            page=null
+            go(if(id==null)Screen.USERS else Screen.USER,id.orEmpty())
+        }
+    }
+
+    override fun onCleared() {
+        notifications.detach()
+        super.onCleared()
+    }
     var screen by mutableStateOf(Screen.HOME)
         private set
     var busy by mutableStateOf(false)
@@ -532,6 +573,7 @@ class PanelModel internal constructor(
     fun language(ru: Boolean) {
         russian = ru
         settings.edit().putBoolean("ru",ru).apply()
+        notifications.refresh()
     }
     fun theme(value: Appearance) {
         appearance=value
@@ -547,7 +589,7 @@ class PanelModel internal constructor(
             catch (e: CancellationException) { throw e }
             catch (e: Problem) {
                 if (isActive) {
-                    if (e.fault in setOf(Fault.SESSION_EXPIRED,Fault.ADMIN_RESTRICTED,Fault.UNAUTHORIZED)) reset()
+                    if (e.fault in setOf(Fault.SESSION_EXPIRED,Fault.ADMIN_RESTRICTED,Fault.UNAUTHORIZED)) reset(forgetAlerts=true)
                     error=e.fault
                 }
             }
@@ -562,6 +604,8 @@ class PanelModel internal constructor(
     }
 
     fun offline() {
+        notifications.detach(forget=true)
+        notificationTap=null
         localLock.reset()
         launchTask {
             gateway=withContext(Dispatchers.IO) {
@@ -579,6 +623,8 @@ class PanelModel internal constructor(
     }
 
     fun connect(input:LoginInput,save:Boolean) = launchTask {
+        notifications.detach(forget=true)
+        notificationTap=null
         login(input.authenticate(http()), save && input.canSave)
     }
     fun access(request:Change):Access = if(demo) Access.ALLOWED else
@@ -598,7 +644,10 @@ class PanelModel internal constructor(
             catch (_: Exception) { throw Problem(Fault.STORAGE) }
         }
         stored=vault.exists
-        if(stored) watchingEnrollment=withContext(Dispatchers.IO) { vault.watchEnrollment() }
+        val (watch,stamp)=if(stored)withContext(Dispatchers.IO) {
+            vault.watchEnrollment() to runCatching { vault.connectionStamp() }.getOrNull()
+        } else false to null
+        watchingEnrollment=watch
         val verified=ObservedGateway(api)
         gateway=verified
         panelEdition=edition
@@ -607,7 +656,7 @@ class PanelModel internal constructor(
             expiry=viewModelScope.launch {
                 delay((deadline-System.currentTimeMillis()).coerceAtLeast(1L))
                 if (gateway===verified) {
-                    reset()
+                    reset(forgetAlerts=true)
                     error=Fault.SESSION_EXPIRED
                 }
             }
@@ -617,10 +666,13 @@ class PanelModel internal constructor(
         connected=true
         demo=false
         screen=Screen.HOME
+        if(session==SessionKind.API)notifications.attach(stamp)
         load()
     }
 
-    private fun reset(auto:Boolean=false) {
+    private fun reset(auto:Boolean=false,forgetAlerts:Boolean=false) {
+        notifications.detach(forgetAlerts)
+        if(forgetAlerts || !stored)notificationTap=null
         writeOutcome.interrupt()
         previousOperationUnknown=writeOutcome.unknown
         discardDrafts()
@@ -711,14 +763,14 @@ class PanelModel internal constructor(
         if(!localLock.away)return
         relock?.cancel()
         relock=null
-        val same=enrolled && stored && watchingEnrollment && vault.sameEnrollment()
+        val same=sameEnrollment(enrolled)
         if(!localLock.resume(SystemClock.elapsedRealtime(),same))reset(auto=true)
         covered=false
         if(connected && screen in sensitiveToolScreens && !writing && form==null)reload()
     }
     fun logout() {
         val forget = !demo && session!=SessionKind.ADMIN
-        reset()
+        reset(forgetAlerts=true)
         if (forget && stored) launchTask {
             try { withContext(Dispatchers.IO) { vault.delete() } }
             catch (e: CancellationException) { throw e }
@@ -768,7 +820,7 @@ class PanelModel internal constructor(
                 if(squadUsage==null)reload()
             } else go(Screen.RECORD,key)
             Screen.SQUAD_NODES,Screen.PROFILE_COMPUTED -> go(Screen.RECORD,key)
-            Screen.SYSTEM_CONFIGURATION,Screen.KEY_TOOLS -> go(Screen.MORE)
+            Screen.SYSTEM_CONFIGURATION,Screen.KEY_TOOLS,Screen.NOTIFICATIONS -> go(Screen.MORE)
             Screen.NODE_GEOCHECK -> go(Screen.NODE,key)
             Screen.ALL_USAGE -> go(Screen.MORE)
             Screen.NODE -> go(Screen.NODES)
@@ -866,7 +918,7 @@ class PanelModel internal constructor(
             }
             Screen.INFRA_BILLING -> billing=api.billingOverview(billingStart)
             Screen.SUBSCRIPTION_SETTINGS -> {metadata=null;globalSettings=api.get("subscription-settings").obj().checkedGlobalSettings()}
-            Screen.MORE -> Unit
+            Screen.MORE,Screen.NOTIFICATIONS -> Unit
         }
     }
 }

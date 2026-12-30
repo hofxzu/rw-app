@@ -36,6 +36,20 @@ class ProfileLockTest {
         assertTrue(gate.resume(601999,true))
         assertFalse(gate.away)
     }
+    @Test fun notificationReadsRequireALiveGrantAndNeverExtendIt() {
+        val gate=unlocked()
+        assertFalse(gate.allowsBackgroundRead(100,true))
+        gate.background(100)
+        assertFalse(gate.allowsBackgroundRead(99,true))
+        assertFalse(gate.allowsBackgroundRead(101,false))
+        assertTrue(gate.allowsBackgroundRead(101,true))
+        assertTrue(gate.allowsBackgroundRead(300_099,true))
+        assertFalse(gate.allowsBackgroundRead(300_100,true))
+        assertTrue(gate.away)
+        gate.reset()
+        assertFalse(gate.allowsBackgroundRead(102,true))
+        assertFalse(ProfileLock().allowsBackgroundRead(102,true))
+    }
     @Test fun cancelledPromptCannotReopenOrAuthorizeByItself() {
         var granted=0
         val gate=ProfileLock()

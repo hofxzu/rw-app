@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.JsonElement
 import android.os.PowerManager
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -29,6 +30,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toDrawable
 import androidx.fragment.app.FragmentActivity
+
+internal fun Context.hasStrongBiometrics()=
+    BiometricManager.from(this).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)==BiometricManager.BIOMETRIC_SUCCESS
 
 class MainActivity : FragmentActivity() {
     private val model by viewModels<PanelModel>()
@@ -95,7 +99,7 @@ class MainActivity : FragmentActivity() {
 
     private lateinit var prompt:BiometricPrompt
     private val biometric get()=BiometricManager.from(this)
-    private val enrolled get()=biometric.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)==BiometricManager.BIOMETRIC_SUCCESS
+    private val enrolled get()=hasStrongBiometrics()
     private val locked get()=getSystemService(KeyguardManager::class.java).isDeviceLocked ||
         !getSystemService(PowerManager::class.java).isInteractive
     private val screen=object:BroadcastReceiver() {
@@ -109,6 +113,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        intent.notificationAction()?.let { model.notificationTap=it }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         window.decorView.importantForAutofill=android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         prompt=BiometricPrompt(this,ContextCompat.getMainExecutor(this),object:BiometricPrompt.AuthenticationCallback() {
@@ -129,6 +134,12 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge(statusBarStyle=transparent,navigationBarStyle=transparent)
         setContent {
             val signIn = !model.connected || model.covered
+            if(model.notificationTap!=null && !signIn && !model.busy && !model.writing && model.form==null &&
+                lifecycle.currentStateAsState().value==Lifecycle.State.RESUMED) {
+                LaunchedEffect(model.notificationTap) {
+                    if(!locked)model.openNotification()
+                }
+            }
             SideEffect {
                 val secure=window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE!=0
                 if(signIn!=secure) {
@@ -155,6 +166,10 @@ class MainActivity : FragmentActivity() {
             }
         }
     }
+    override fun onNewIntent(intent:Intent) {
+        super.onNewIntent(intent)
+        intent.notificationAction()?.let { model.notificationTap=it }
+    }
     override fun onDestroy() {
         dockPerf?.stop()
         unregisterReceiver(screen)
@@ -174,7 +189,9 @@ class MainActivity : FragmentActivity() {
     }
     override fun onResume() {
         super.onResume()
+        if(!model.connected)model.notifications.signedOut(model.stored)
         resumeProfile()
+        if(!locked && model.connected && !model.covered)model.notifications.refresh()
         consumePageFile()
     }
     private fun resumeProfile() {

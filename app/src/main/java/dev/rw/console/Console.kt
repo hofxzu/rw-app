@@ -172,6 +172,7 @@ fun Console(m: PanelModel,verify: VerifyIdentity) {
                                         Screen.PROFILE_COMPUTED -> m.metadata?.let{MetadataPage(m,it,Label("Итоговый конфиг","Computed config"))}
                                         Screen.SYSTEM_CONFIGURATION -> m.metadata?.let{MetadataPage(m,it,Label("Конфигурация панели","Panel configuration"))}
                                         Screen.KEY_TOOLS -> KeyToolsPage(m)
+                                        Screen.NOTIFICATIONS -> NotificationSettings(m)
                                         Screen.NODE_GEOCHECK -> m.detail?.let{GeocheckPage(m,it)}
                                         Screen.GROUP_USAGE -> GroupUsageScreen(m)
                                         Screen.USER_USAGE,Screen.NODE_USAGE,Screen.ALL_USAGE -> m.usage?.let {UsagePage(m,it)}
@@ -291,6 +292,7 @@ private val tabIcons = listOf(Marks.Grid, Marks.People, Marks.Nodes, Marks.More)
     Screen.USERS -> tr("Пользователи","Users")
     Screen.NODES -> tr("Ноды","Nodes")
     Screen.MORE -> tr("Ещё","More")
+    Screen.NOTIFICATIONS -> tr("Уведомления","Notifications")
     Screen.USER -> tr("Пользователь","User")
     Screen.NODE -> tr("Нода","Node")
     Screen.CATALOG,Screen.RECORD -> tr("Управление","Management")
@@ -313,6 +315,7 @@ private val tabIcons = listOf(Marks.Grid, Marks.People, Marks.Nodes, Marks.More)
     Screen.USER_USAGE,Screen.NODE_USAGE,Screen.ALL_USAGE -> tr("История трафика","Traffic history")
 }
 private fun parent(tab: Screen) = when(tab) {
+    Screen.NOTIFICATIONS -> Screen.MORE
     Screen.USER,Screen.USER_USAGE,Screen.USER_METADATA -> Screen.USERS
     Screen.NODE,Screen.NODE_USAGE,Screen.NODE_METADATA,Screen.NODE_GEOCHECK -> Screen.NODES
     Screen.CATALOG,Screen.RECORD,Screen.HWID_INSPECTOR,Screen.SRH_INSPECTOR,Screen.TORRENT_REPORTS,Screen.SESSIONS_EXPLORER,Screen.SUBSCRIPTION_SETTINGS,Screen.INFRA_BILLING,Screen.SYSTEM_STATISTICS,Screen.RECAP,Screen.SQUAD_USAGE,Screen.SQUAD_NODES,Screen.GROUP_USAGE,Screen.ALL_USAGE,Screen.PROFILE_COMPUTED,Screen.SYSTEM_CONFIGURATION,Screen.KEY_TOOLS -> Screen.MORE
@@ -378,7 +381,7 @@ private fun parent(tab: Screen) = when(tab) {
         }
         if(m.demo && !stacked)Text(tr("ДЕМО","DEMO"),color=amber,style=MaterialTheme.typography.labelSmall,
             letterSpacing=.6.sp)
-        if(screen!=Screen.MORE)Lens(Modifier.size(48.dp),24.dp) {
+        if(screen!=Screen.MORE && screen!=Screen.NOTIFICATIONS)Lens(Modifier.size(48.dp),24.dp) {
             IconButton(onClick=m::reload,enabled=active && !m.busy,modifier=Modifier.fillMaxSize().testTag("refresh")) {
                 Icon(Icons.Outlined.Refresh,tr("Обновить","Refresh"),Modifier.size(22.dp))
             }

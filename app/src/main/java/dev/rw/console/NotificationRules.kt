@@ -35,20 +35,25 @@ internal data class AlertSettings(
 // One observation per entity and category. Unknown data produces no observation.
 // Disabled entities and unlimited plans explicitly end the previous baseline.
 internal data class AlertMark(val level:Int,val period:Long=0)
-internal data class AlertSample(val topic:AlertTopic,val id:String,val mark:AlertMark?) {
+internal data class AlertSample(val topic:AlertTopic,val id:String,val mark:AlertMark?,val connecting:Boolean=false) {
     fun updated(previous:AlertMark?):AlertMark? {
+        if(connecting)return previous
         val next=mark ?: return null
         if(previous==null)return next
         return when(topic) {
             AlertTopic.NODES -> next
             // Temporary clock/status regressions must not re-arm the same term.
             AlertTopic.EXPIRY -> if(previous.period==next.period && previous.level>next.level)previous else next
-            AlertTopic.TRAFFIC -> next.copy(period=maxOf(previous.period,next.period))
+            AlertTopic.TRAFFIC -> when {
+                next.period==0L -> next.copy(period=previous.period)
+                next.period<previous.period -> previous // Stale data from before a confirmed reset.
+                else -> next
+            }
         }
     }
 
     fun crossing(previous:AlertMark?):Int? {
-        val next=mark ?: return null
+        val next=updated(previous) ?: return null
         if(previous==null)return null
         return when(topic) {
             AlertTopic.NODES -> next.level.takeIf { it!=previous.level }
@@ -93,7 +98,7 @@ private fun JsonObject.userSamples(settings:AlertSettings,now:Instant):List<Aler
     if(AlertTopic.TRAFFIC in settings.topics) {
         val limit=trafficBytes("trafficLimitBytes")
         val used=child("userTraffic").trafficBytes("usedTrafficBytes")
-        val reset=when(get("lastTrafficResetAt")) {
+        val reset=when(this@userSamples["lastTrafficResetAt"]) {
             null,JsonNull -> 0L
             else -> text("lastTrafficResetAt").instantOrNull()
         }
@@ -107,7 +112,7 @@ private fun JsonObject.userSamples(settings:AlertSettings,now:Instant):List<Aler
 
 private suspend fun Gateway.nodeSamples():List<AlertSample> {
     val ids=hashSetOf<String>()
-    return get("nodes").arr().mapNotNull { item ->
+    return get("nodes").arr().map { item ->
         val node=item.obj().checkedNode()
         val uuid=node.required("uuid").lowercase()
         if(!ids.add(uuid) || listOf("isConnected","isDisabled","isConnecting").any {
@@ -117,7 +122,7 @@ private suspend fun Gateway.nodeSamples():List<AlertSample> {
             "ONLINE" -> AlertMark(0)
             "OFFLINE" -> AlertMark(1)
             "DISABLED" -> null
-            else -> return@mapNotNull null // Connecting is transitional.
+            else -> return@map AlertSample(AlertTopic.NODES,uuid,null,connecting=true)
         }
         AlertSample(AlertTopic.NODES,uuid,mark)
     }
