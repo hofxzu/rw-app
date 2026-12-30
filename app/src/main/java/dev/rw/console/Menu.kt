@@ -170,6 +170,6 @@ import kotlinx.serialization.json.*
             }
             if(perf.report.isNotEmpty())SelectionContainer {Text(perf.report,Modifier.testTag("dock-perf-report"),style=MaterialTheme.typography.bodySmall)}
         } }
-        item { Small(androidx.compose.ui.res.stringResource(R.string.app_name)+" · Android ${BuildConfig.VERSION_NAME} · ${BuildConfig.BUILD_TYPE}") }
+        item { AppUpdateSetting() }
     }
 }
