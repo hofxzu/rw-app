@@ -12,8 +12,8 @@ android {
         applicationId = "dev.rw.console"
         minSdk = 26
         targetSdk = 35
-        versionCode = 71
-        versionName = "1.0.0"
+        versionCode = 72
+        versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean","FRAME_DIAGNOSTICS","false")
     }
@@ -34,7 +34,7 @@ android {
         create("beta") {
             initWith(getByName("release"))
             applicationIdSuffix = ".beta"
-            versionNameSuffix = "-beta.3"
+            versionNameSuffix = "-beta"
             matchingFallbacks += listOf("release")
         }
         // Same private-test app identity/signature, with release runtime and R8.
@@ -60,11 +60,6 @@ android {
     packaging { resources { excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1") } }
     testOptions { animationsDisabled = true }
     testBuildType = if(project.providers.gradleProperty("optimizedTests").orNull=="true") "optimized" else "debug"
-}
-androidComponents {
-    onVariants(selector().withBuildType("beta")) { variant ->
-        variant.outputs.forEach { it.versionCode.set(67) }
-    }
 }
 kotlin { jvmToolchain(17) }
 
