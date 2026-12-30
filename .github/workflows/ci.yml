@@ -2,34 +2,121 @@ name: CI
 
 on:
   pull_request:
+    branches: [dev, main]
+  push:
     branches: [dev]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   android:
     name: Android debug
-    # Skip before runner allocation while the repository is private.
-    if: ${{ github.event.repository.visibility == 'public' && !github.event.repository.private }}
+    if: github.repository == 'hofxzu/rw-app' && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 40
     steps:
-      - name: Check out the proposed merge
+      - name: Check out source
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
 
-      - name: Check debug tests, lint and APK
+      - name: Set up Android toolchain
         shell: bash
         run: |
           set -euo pipefail
-          export JAVA_HOME="${JAVA_HOME_17_X64:?JDK 17 is required}"
-          export PATH="$JAVA_HOME/bin:$PATH"
+          : "${JAVA_HOME_17_X64:?JDK 17 is required}"
           : "${ANDROID_HOME:?Android SDK is required}"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
           if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
               "platforms;android-35" "build-tools;35.0.0"
           fi
+          echo "$ANDROID_HOME/build-tools/35.0.0" >> "$GITHUB_PATH"
+
+      - name: Check tests, lint and debug APK
+        run: |
           ./gradlew --no-daemon --dependency-verification strict \
             :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+          python3 tools/check-build.py app/build/outputs/apk/debug/app-debug.apk
+          python3 tools/verify-source.py
+
+      - name: Upload debug APK
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: RW-App-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Build beta APK
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
+        run: |
+          ./gradlew --no-daemon --dependency-verification strict :app:assembleBeta :app:lintVitalBeta
+          python3 tools/check-build.py app/build/outputs/apk/beta/app-beta-unsigned.apk
+
+      - name: Upload unsigned beta
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: beta-unsigned
+          path: app/build/outputs/apk/beta/app-beta-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  beta:
+    name: Sign beta APK
+    if: github.repository == 'hofxzu/rw-app' && github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: beta
+    steps:
+      - name: Download unsigned beta
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: beta-unsigned
+          path: input
+
+      - name: Sign and verify beta APK
+        shell: bash
+        env:
+          BETA_KEYSTORE: ${{ secrets.BETA_KEYSTORE }}
+          BETA_PASSWORD: ${{ secrets.BETA_PASSWORD }}
+        run: |
+          set -euo pipefail
+          set +x
+          : "${BETA_KEYSTORE:?Beta signing key is not configured}"
+          : "${BETA_PASSWORD:?Beta signing password is not configured}"
+          export JAVA_HOME="${JAVA_HOME_17_X64:?JDK 17 is required}"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          if ! command -v apksigner >/dev/null || ! command -v zipalign >/dev/null; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "build-tools;35.0.0"
+          fi
+          umask 077
+          keystore=$(mktemp "$RUNNER_TEMP/rw-beta.XXXXXX.p12")
+          trap 'rm -f -- "$keystore"' EXIT
+          printf '%s' "$BETA_KEYSTORE" | base64 --decode > "$keystore"
+          mkdir -p output
+          zipalign -P 16 -f 4 input/app-beta-unsigned.apk "$RUNNER_TEMP/rw-beta-aligned.apk"
+          apksigner sign --ks "$keystore" --ks-key-alias beta --ks-pass env:BETA_PASSWORD \
+            --key-pass env:BETA_PASSWORD --out output/RW-App-beta.apk "$RUNNER_TEMP/rw-beta-aligned.apk"
+          zipalign -P 16 -c 4 output/RW-App-beta.apk
+          apksigner verify --verbose --print-certs output/RW-App-beta.apk | tee "$RUNNER_TEMP/rw-beta-cert.txt"
+          grep -Fx 'Signer #1 certificate SHA-256 digest: d4801f03a4adf6dcceebe57ff9693ffc6a1f15935d88c338aec38ffc97cbf8d8' "$RUNNER_TEMP/rw-beta-cert.txt"
+          (cd output && sha256sum RW-App-beta.apk > SHA256SUMS)
+
+      - name: Upload signed beta
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: RW-App-beta
+          path: output/*
+          if-no-files-found: error
+          retention-days: 30
