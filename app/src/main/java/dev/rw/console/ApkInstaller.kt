@@ -24,8 +24,15 @@ internal fun verifyIdentity(installed:ApkIdentity,archive:ApkIdentity,version:Ap
 }
 
 @Suppress("DEPRECATION")
+internal fun updateIdentityFlags(sdk:Int,archive:Boolean):Int=when {
+    sdk<28 -> PackageManager.GET_SIGNATURES
+    archive && sdk<30 -> PackageManager.GET_SIGNATURES or PackageManager.GET_SIGNING_CERTIFICATES
+    else -> PackageManager.GET_SIGNING_CERTIFICATES
+}
+
+@Suppress("DEPRECATION")
 internal fun Context.updateIdentity(archive:File?=null):ApkIdentity {
-    val flags=if(Build.VERSION.SDK_INT>=28)PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+    val flags=updateIdentityFlags(Build.VERSION.SDK_INT,archive!=null)
     val info=if(archive==null)packageManager.getPackageInfo(packageName,flags)
         else packageManager.getPackageArchiveInfo(archive.absolutePath,flags) ?: throw ApkFailure(ApkIssue.PACKAGE)
     return info.identity()

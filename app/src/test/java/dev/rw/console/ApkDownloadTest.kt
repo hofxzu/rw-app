@@ -1,5 +1,6 @@
 package dev.rw.console
 
+import android.content.pm.PackageManager
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import okhttp3.*
@@ -137,6 +138,20 @@ class ApkDownloadTest {
         job.join()
         assertTrue(job.isCancelled)
         assertFalse(folder.root.walk().any { it.isFile })
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun archiveCertificateFlagsCoverAndroidNineAndTen() {
+        val legacy=PackageManager.GET_SIGNATURES
+        val modern=PackageManager.GET_SIGNING_CERTIFICATES
+        for(sdk in 26..27)for(archive in listOf(false,true))
+            assertEquals(legacy,updateIdentityFlags(sdk,archive))
+        for(sdk in 28..29) {
+            assertEquals(modern,updateIdentityFlags(sdk,false))
+            assertEquals(legacy or modern,updateIdentityFlags(sdk,true))
+        }
+        for(sdk in 30..35)for(archive in listOf(false,true))
+            assertEquals(modern,updateIdentityFlags(sdk,archive))
     }
 
     @Test fun packageVersionAndAllCurrentSignersMustMatch()=runBlocking {
