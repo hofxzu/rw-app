@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # This list is the public tree, not the contents of the working directory.
 FILES = (
     ".gitignore", "LICENSE", "README.md", "README.en.md", "SECURITY.md", "THIRD-PARTY-NOTICES.md",
-    ".github/workflows/ci.yml",
+    ".github/workflows/ci.yml", ".github/workflows/release.yml",
     "settings.gradle.kts", "build.gradle.kts", "gradle.properties", "gradlew",
     "gradle/verification-metadata.xml",
     "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties",
