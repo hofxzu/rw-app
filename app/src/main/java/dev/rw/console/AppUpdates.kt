@@ -1,6 +1,7 @@
 package dev.rw.console
 
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.*
@@ -19,6 +20,7 @@ internal class AppVersion private constructor(
 ):Comparable<AppVersion> {
     val number get()="$major.$minor.$patch"
     val releasePage get()="https://github.com/$REPOSITORY/releases/tag/$tag"
+    val downloadBase get()="https://github.com/$REPOSITORY/releases/download/$tag/"
 
     override fun compareTo(other:AppVersion)=compareValuesBy(this,other,
         AppVersion::major,AppVersion::minor,AppVersion::patch)
@@ -43,7 +45,7 @@ internal class AppVersion private constructor(
 
 internal sealed interface AppUpdate {
     data object Current:AppUpdate
-    class Available(val version:AppVersion):AppUpdate
+    class Available(val version:AppVersion,val apk:ReleaseApk?=null):AppUpdate
     data object NoRelease:AppUpdate
     data object Restricted:AppUpdate
     data object RateLimited:AppUpdate
@@ -63,6 +65,10 @@ internal object AppReleases {
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
         .authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE)
         .cookieJar(CookieJar.NO_COOKIES).cache(null).build()
+
+    val downloader by lazy {
+        ApkDownload(client.newBuilder().readTimeout(20,TimeUnit.SECONDS).callTimeout(3,TimeUnit.MINUTES).build())
+    }
 
     suspend fun check(current:AppVersion):AppUpdate=suspendCancellableCoroutine { continuation->
         val call=client.newCall(request)
@@ -111,6 +117,7 @@ internal object AppReleases {
         val latest=AppVersion.parse(tag.content) ?: return AppUpdate.Failed
         // Require the exact canonical page. Never open strings from notes, assets or the API itself.
         if(release["html_url"]!=JsonPrimitive(latest.releasePage))return AppUpdate.Failed
-        return if(latest>current)AppUpdate.Available(latest) else AppUpdate.Current
+        if(latest<=current)return AppUpdate.Current
+        return AppUpdate.Available(latest,ReleaseApk.select(latest,release["assets"] as? JsonArray))
     }
 }

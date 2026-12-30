@@ -30,6 +30,7 @@ import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.serialization.json.*
 
 @Composable fun ActionLine(title: String, icon: ImageVector, tint: Color=violet,
@@ -52,6 +53,7 @@ import kotlinx.serialization.json.*
 @Composable fun More(m: PanelModel,state:LazyListState,logout:()->Unit) {
     val perf=LocalDockPerf.current
     val context=LocalContext.current
+    val updates=viewModel { AppUpdateModel() }
     LazyColumn(Modifier.fillMaxSize().testTag("more"),state=state,contentPadding=screenPadding(6.dp),
         verticalArrangement=Arrangement.spacedBy(gap)) {
         item { Column {
@@ -170,6 +172,7 @@ import kotlinx.serialization.json.*
             }
             if(perf.report.isNotEmpty())SelectionContainer {Text(perf.report,Modifier.testTag("dock-perf-report"),style=MaterialTheme.typography.bodySmall)}
         } }
-        item { AppUpdateSetting() }
+        item { AppUpdateSetting(updates) }
     }
+    if(m.screen==Screen.MORE)AppUpdateDialog(updates) { m.connected && !m.covered && m.screen==Screen.MORE }
 }
