@@ -81,6 +81,14 @@
 - **Color:** color wheel, hue, saturation and brightness, HEX input and reset to the default accent.
 - **Adaptability:** phone and tablet layouts, Russian and English, offline demo mode.
 
+### 🔔 Notifications
+
+Notifications are off by default. Enable them under **More → Connection → Notifications**, grant Android permission and choose the events, interval and thresholds. The first check silently records the current state. Subsequent checks report node outages and recoveries, upcoming and expired subscriptions, and traffic thresholds on limited plans.
+
+Checks use your active session. A saved profile can stay active in the background for up to five minutes while the device is unlocked. Sign in again after locking the device or restarting the app. Unsaved profiles work only while the app is open. Doze and background restrictions, including those on Huawei devices, can delay checks.
+
+Each check covers up to 800 users and continues large lists in batches. Tap a notification to open the affected record during an active session. Multiple events or a fresh sign-in take you to the relevant list. Turning off notifications, signing out, switching panels or entering demo mode clears the check history.
+
 ## ⬇️ Download
 
 1. Download RW App from the [latest release](https://github.com/hofxzu/rw-app/releases/latest).
