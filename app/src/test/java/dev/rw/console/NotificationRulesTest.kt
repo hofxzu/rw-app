@@ -53,6 +53,28 @@ class NotificationRulesTest {
             sample.crossing(previous)
         }
 
+    @Test fun onlyARetryOfTheSameVisibleActionSuppressesTheAlert() {
+        val topic=AlertTopic.TRAFFIC
+        val a=AlertBatch(topic,mapOf(90 to 1),null)
+        val b=AlertBatch(topic,mapOf(100 to 1),null)
+        val slot=topic.channel to 0
+        val visible=mutableMapOf(slot to a.action)
+        fun quiet(batch:AlertBatch)=batch.isVisibleRetry(batch.action) { tag,id -> visible[tag to id] }
+
+        assertFalse(b.isVisibleRetry(b.action) { _,_ -> error("Fresh posts need no lookup") })
+        val pending=b.copy(retry=true)
+        assertFalse(quiet(pending)) // Failed or cancelled before notify(), A is still visible.
+        visible[slot]=String(b.action.toCharArray()) // Same operation, different object after restore.
+        assertTrue(quiet(pending)) // Interrupted after notify(), before acknowledgement.
+        val next=AlertChanges(topic,pending).apply { add(100,"42") }.batch()
+        assertFalse(quiet(next.copy(retry=true)))
+        visible.remove(slot)
+        assertFalse(quiet(pending))
+        visible[AlertTopic.NODES.channel to 0]=b.action
+        visible[topic.channel to 1]=b.action
+        assertFalse(quiet(pending))
+    }
+
     @Test fun pendingCountsMergeWithoutReusingOldActionsOrDetailDestinations() {
         val topic=AlertTopic.TRAFFIC
         val first=AlertChanges(topic).apply { add(80,"42") }.batch()

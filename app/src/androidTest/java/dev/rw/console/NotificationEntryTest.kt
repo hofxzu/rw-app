@@ -20,6 +20,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import okhttp3.Protocol
 import okhttp3.Response
@@ -75,12 +76,24 @@ class NotificationEntryTest {
         val node=fixture.items("nodes").first()
         val user=fixture.items("users").first()
         val now=System.currentTimeMillis()
-        val platform=object:NotificationSystem by AndroidNotifications(app) {
-            var clock=now-300_000
+        val notificationsApi=AndroidNotifications(app)
+        val platform=object:NotificationSystem by notificationsApi {
+            var clock=now-720_000
             override fun now()=clock
+            val trafficPosts=mutableListOf<AlertBatch>()
+            override fun post(batch:AlertBatch,days:Int,russian:Boolean):Boolean {
+                if(batch.topic!=AlertTopic.TRAFFIC)return notificationsApi.post(batch,days,russian)
+                trafficPosts+=batch
+                // A succeeds. B fails before notify(), then is interrupted just after notify().
+                if(trafficPosts.size==2)return false
+                val sent=notificationsApi.post(batch,days,russian)
+                if(sent && trafficPosts.size==3)throw CancellationException()
+                return sent
+            }
         }
         val calls=AtomicInteger()
         val changes=AtomicInteger()
+        val usage=AtomicInteger(90)
         val mainToken=notificationToken(1)
         val backgroundToken=notificationToken(2)
         val reads=AtomicInteger()
@@ -101,7 +114,7 @@ class NotificationEntryTest {
                 val latestNode=node.withFields("isConnected" to JsonPrimitive(!changed))
                 val latestUser=user.withFields(
                     "trafficLimitBytes" to JsonPrimitive(100),
-                    "userTraffic" to user.child("userTraffic").withFields("usedTrafficBytes" to JsonPrimitive(if(changed)90 else 0)),
+                    "userTraffic" to user.child("userTraffic").withFields("usedTrafficBytes" to JsonPrimitive(if(changed)usage.get() else 0)),
                     "expireAt" to JsonPrimitive(Instant.ofEpochMilli(now).plusSeconds(if(changed)3600L else 864000L).toString()))
                 val payload=when(request.url.encodedPath) {
                     "/api/system/metadata" -> buildJsonObject {
@@ -219,11 +232,42 @@ class NotificationEntryTest {
             check(job.isPersisted && job.intervalMillis==900_000L && job.extras.isEmpty)
             check(AlertTopic.entries.all { system.getNotificationChannel(it.channel)!=null })
             check(system.activeNotifications.isEmpty())
+            fun checkNow() {
+                val expected=reads.get()+2
+                ui.runOnIdle { platform.clock+=120_000L }
+                select(list,"notify-check")
+                ui.waitUntil(15_000) { reads.get()==expected && !monitor.checking }
+            }
+            fun traffic()=system.activeNotifications.singleOrNull {
+                it.tag==AlertTopic.TRAFFIC.channel && it.id==0
+            }?.notification
             changes.incrementAndGet()
-            ui.runOnIdle { platform.clock+=120_000L }
-            select(list,"notify-check")
-            ui.waitUntil(15_000) { !model.notifications.checking && system.activeNotifications.size==3 }
-            check(reads.get()==4)
+            checkNow()
+            ui.waitUntil(15_000) { system.activeNotifications.size==3 }
+            val a=checkNotNull(traffic())
+            val firstAction=ui.runOnIdle { platform.trafficPosts.single().action }
+            check(a.flags and Notification.FLAG_ONLY_ALERT_ONCE==0)
+            usage.set(100)
+            checkNow()
+            val b=ui.runOnIdle { platform.trafficPosts.last() }
+            check(!b.retry && b.action!=firstAction && b.counts==mapOf(100 to 1))
+            check(traffic()?.contentIntent==a.contentIntent)
+            checkNow()
+            ui.waitUntil(15_000) { traffic()?.let { it.contentIntent!=a.contentIntent }==true }
+            val replacement=checkNotNull(traffic())
+            check(replacement.flags and Notification.FLAG_ONLY_ALERT_ONCE==0)
+            ui.runOnIdle {
+                check(platform.trafficPosts.last()==b.copy(retry=true))
+                check(monitor.hasTap(firstAction) && !monitor.hasTap(b.action))
+            }
+            checkNow()
+            ui.waitUntil(15_000) { (traffic()?.flags ?: 0) and Notification.FLAG_ONLY_ALERT_ONCE!=0 }
+            check(traffic()?.contentIntent==replacement.contentIntent)
+            ui.runOnIdle {
+                check(monitor.hasTap(b.action) && !monitor.hasTap(firstAction))
+                check(platform.trafficPosts.size==4 && platform.trafficPosts.last()==b.copy(retry=true))
+            }
+            val afterRetries=reads.get()
             val notifications=system.activeNotifications.associate { it.tag to it.notification }
             for(message in notifications.values) {
                 check(message.visibility==Notification.VISIBILITY_PRIVATE)
@@ -231,7 +275,7 @@ class NotificationEntryTest {
                 for(version in listOf(message,checkNotNull(message.publicVersion))) {
                     val text=listOf(Notification.EXTRA_TITLE,Notification.EXTRA_TEXT,Notification.EXTRA_BIG_TEXT)
                         .joinToString { version.extras.getCharSequence(it).toString() }
-                    check(listOf("panel.example","synthetic",user.required("username"),node.required("name"),
+                    check(listOf("panel.example","synthetic",b.action,user.required("username"),node.required("name"),
                         node.required("uuid"),user.required("id")).none { it in text })
                 }
             }
@@ -273,7 +317,7 @@ class NotificationEntryTest {
             recreateMain()
             ui.runOnIdle {
                 check(model.notificationTap==null && checkNotNull(activity).intent.notificationAction()==null)
-                check(model.screen==Screen.USERS && monitor.hasTap(first) && reads.get()==4)
+                check(model.screen==Screen.USERS && monitor.hasTap(first) && reads.get()==afterRetries)
             }
             tag("tab-MORE").performClick()
             select("more","notifications")
@@ -284,7 +328,7 @@ class NotificationEntryTest {
             tag(list).performScrollToNode(hasTestTag("notify-error"))
             ui.runOnIdle {
                 check(model.connected && model.error==null && model.notifications.fault==Fault.FORBIDDEN)
-                check(reads.get()==5 && jobs.getPendingJob(NOTIFICATION_JOB)==null)
+                check(reads.get()==afterRetries+1 && jobs.getPendingJob(NOTIFICATION_JOB)==null)
             }
             changes.set(1)
             select(list,"notify-enabled")

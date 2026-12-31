@@ -26,6 +26,12 @@ internal const val NOTIFICATION_JOB=701
 // JobScheduler clamps flex to at least five minutes and 5% of the period.
 internal fun alertFlexMinutes(minutes:Int)=maxOf(5,minutes/20)
 private const val ALERT_ACTION="dev.rw.console.NOTIFICATION."
+private const val ALERT_ID=0
+
+// A restored batch may never have reached notify(). Only the same tap in
+// the same notification slot proves that this update is already visible.
+internal fun <T:Any> AlertBatch.isVisibleRetry(tap:T,activeTap:(String,Int)->T?)=
+    retry && activeTap(topic.channel,ALERT_ID)==tap
 
 internal fun Intent.notificationAction():String? =
     action?.takeIf { it.startsWith(ALERT_ACTION) }?.removePrefix(ALERT_ACTION)?.takeIf(uuidPattern::matches)
@@ -121,7 +127,7 @@ internal class AndroidNotifications(private val context:Context):NotificationSys
     }
 
     override fun stop()=scheduler.cancel(NOTIFICATION_JOB)
-    override fun dismiss(topic:AlertTopic)=manager.cancel(topic.channel,0)
+    override fun dismiss(topic:AlertTopic)=manager.cancel(topic.channel,ALERT_ID)
 
     override fun post(batch:AlertBatch,days:Int,russian:Boolean):Boolean {
         if(Build.VERSION.SDK_INT>=33 &&
@@ -132,6 +138,13 @@ internal class AndroidNotifications(private val context:Context):NotificationSys
         // entity identifiers, URLs or content from the server reach System UI.
         val open=context.notificationIntent(batch.action)
         val tap=PendingIntent.getActivity(context,0,open,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT)
+            ?: return false
+        // PendingIntent equality includes our opaque Intent action across process restarts.
+        val onlyAlertOnce=batch.isVisibleRetry(tap) { tag,id ->
+            manager.activeNotifications.firstOrNull {
+                it.packageName==context.packageName && it.tag==tag && it.id==id
+            }?.notification?.contentIntent
+        }
         val text=batch.counts.toSortedMap().entries.joinToString("  •  ") { (level,count) ->
             val event=when(topic) {
                 AlertTopic.NODES -> if(level==1)Label("Недоступны","Offline") else Label("Снова в сети","Back online")
@@ -149,9 +162,9 @@ internal class AndroidNotifications(private val context:Context):NotificationSys
             .setSmallIcon(R.drawable.ic_brand)
             .setContentTitle(topic.title.value(russian)).setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
-            .setContentIntent(tap).setAutoCancel(true).setOnlyAlertOnce(batch.retry)
+            .setContentIntent(tap).setAutoCancel(true).setOnlyAlertOnce(onlyAlertOnce)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(safe).build()
-        manager.notify(topic.channel,0,message)
+        manager.notify(topic.channel,ALERT_ID,message)
         return true
     }
 }
