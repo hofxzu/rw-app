@@ -12,8 +12,8 @@ android {
         applicationId = "dev.rw.console"
         minSdk = 26
         targetSdk = 35
-        versionCode = 72
-        versionName = "1.1.0"
+        versionCode = 73
+        versionName = "1.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean","FRAME_DIAGNOSTICS","false")
     }
