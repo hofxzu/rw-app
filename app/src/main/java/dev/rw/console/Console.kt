@@ -71,8 +71,8 @@ fun Console(m: PanelModel,verify: VerifyIdentity) {
             if (askForget)AlertDialog(
                 onDismissRequest={askForget=false},
                 title={Text(tr("Удалить сохранённый профиль?","Forget saved profile?"))},
-                text={Text(tr("Подключение и токен будут удалены с этого устройства. На сервере ничего не изменится.",
-                    "The connection and token will be removed from this device. Nothing will change on the server."))},
+                text={Text(tr("Подключение, токены и история уведомлений будут удалены с этого устройства. На сервере ничего не изменится.",
+                    "The connection, tokens and notification history will be removed from this device. Nothing will change on the server."))},
                 confirmButton={TextButton(onClick={
                     askForget=false
                     if(forgetsProfile(m) && !m.busy && !m.writing && m.form==null)m.logout()
@@ -275,6 +275,12 @@ fun Console(m: PanelModel,verify: VerifyIdentity) {
             }
             DraftDiscardedNotice(m)
             m.error?.let { Notice(it) }
+            if(!m.stored && m.notifications.settings.enabled) {
+                TextButton(onClick={m.notifications.disable();m.notificationTap=null},
+                    modifier=Modifier.testTag("notify-remove-signed-out")) {
+                    Text(tr("Выключить уведомления и удалить фоновый токен","Turn off notifications and remove background token"))
+                }
+            }
             OutlinedButton(onClick={draft.clear();m.offline()},enabled=!m.busy,
                 modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).testTag("demo"),shape=RoundedCornerShape(26.dp)) {
                 Icon(Icons.Outlined.PlayArrow,null); Spacer(Modifier.width(8.dp))

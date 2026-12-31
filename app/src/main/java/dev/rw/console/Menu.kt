@@ -108,8 +108,10 @@ import kotlinx.serialization.json.*
             Heading(if(m.demo)tr("Автономное демо","Offline demo") else tr("Подключение","Connection"))
             Small(if(m.demo) tr("Синтетические данные · без сети","Fictional data · offline") else "HTTPS · ${m.panelVersionLabel}")
             ActionLine(tr("Уведомления","Notifications"),Icons.Outlined.Notifications,tag="notifications",
-                enabled=!m.demo && m.session==SessionKind.API,note=when {
+                enabled=m.canConfigureAlerts,note=when {
                     m.demo -> tr("Недоступны в демо","Unavailable in demo")
+                    !m.canConfigureAlerts -> tr("Нужен вход с API-токеном","Sign in with an API token")
+                    m.notifications.fault?.stopsMonitoring==true -> tr("Проверьте фоновый токен","Check the background token")
                     m.notifications.settings.enabled -> tr("Включены","On")
                     else -> tr("Выключены","Off")
                 }) { m.go(Screen.NOTIFICATIONS) }

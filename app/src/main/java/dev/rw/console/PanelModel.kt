@@ -13,10 +13,10 @@ internal val inspectorScreens=setOf(Screen.HWID_INSPECTOR,Screen.SRH_INSPECTOR,S
 private val sensitiveToolScreens=inspectorScreens+setOf(Screen.SUBSCRIPTION_SETTINGS,Screen.INFRA_BILLING,Screen.SYSTEM_STATISTICS,Screen.RECAP,Screen.SQUAD_USAGE,Screen.SQUAD_NODES,Screen.GROUP_USAGE,Screen.USER_USAGE,Screen.NODE_USAGE,Screen.ALL_USAGE,Screen.USER_METADATA,Screen.NODE_METADATA,Screen.PROFILE_COMPUTED,Screen.SYSTEM_CONFIGURATION,Screen.KEY_TOOLS,Screen.NODE_GEOCHECK)
 enum class Appearance { SYSTEM, DARK, OLED, LIGHT }
 class PanelModel internal constructor(
-    application:Application,private val http:()->okhttp3.OkHttpClient.Builder,notificationSystem:NotificationSystem
+    application:Application,private val http:()->okhttp3.OkHttpClient.Builder,internal val notifications:PanelNotifications
 ) : AndroidViewModel(application) {
     internal constructor(application:Application,http:()->okhttp3.OkHttpClient.Builder):
-        this(application,http,AndroidNotifications(application))
+        this(application,http,PanelNotifications.get(application))
     constructor(application: Application):this(application,::defaultHttp)
     private var expiry: Job? = null
     var session by mutableStateOf<SessionKind?>(null)
@@ -103,25 +103,18 @@ class PanelModel internal constructor(
     val panelVersionLabel:String get()=panelEdition?.let { "${it.label} · $PANEL_VERSION" }.orEmpty()
     var stored by mutableStateOf(vault.exists)
         private set
-    internal val notifications=PanelNotifications(application,viewModelScope,::notificationGateway,{russian},notificationSystem) {
-        reset(forgetAlerts=true)
-        error=it
-    }
     internal var notificationTap by mutableStateOf<String?>(null)
+    private var alertAccount:AlertAccount?=null
+    internal val canConfigureAlerts get()=connected && !demo && !covered && session==SessionKind.API &&
+        notifications.owns(alertAccount)
 
-    private fun sameEnrollment(enrolled:Boolean)=enrolled && stored && watchingEnrollment && vault.sameEnrollment()
-
-    private fun notificationGateway():Gateway? {
-        if(!connected || demo || session!=SessionKind.API)return null
-        if(covered) {
-            val same=sameEnrollment(getApplication<Application>().hasStrongBiometrics())
-            if(!localLock.allowsBackgroundRead(SystemClock.elapsedRealtime(),same))return null
-        }
-        return gateway
+    private fun releaseAlerts(forget:Boolean=false) {
+        if(notifications.owns(alertAccount) || forget && alertAccount==null)notifications.detach(forget)
+        alertAccount=null
     }
 
     internal fun openNotification() {
-        if(!connected || covered || busy || writing || form!=null)return
+        if(!canConfigureAlerts || busy || writing || form!=null)return
         val action=notificationTap ?: return
         notificationTap=null
         val target=notifications.consume(action) ?: return
@@ -139,7 +132,7 @@ class PanelModel internal constructor(
     }
 
     override fun onCleared() {
-        notifications.detach()
+        releaseAlerts()
         super.onCleared()
     }
     var screen by mutableStateOf(Screen.HOME)
@@ -604,7 +597,7 @@ class PanelModel internal constructor(
     }
 
     fun offline() {
-        notifications.detach(forget=true)
+        releaseAlerts(forget=true)
         notificationTap=null
         localLock.reset()
         launchTask {
@@ -623,8 +616,7 @@ class PanelModel internal constructor(
     }
 
     fun connect(input:LoginInput,save:Boolean) = launchTask {
-        notifications.detach(forget=true)
-        notificationTap=null
+        if(!input.canSave)releaseAlerts(forget=true)
         login(input.authenticate(http()), save && input.canSave)
     }
     fun access(request:Change):Access = if(demo) Access.ALLOWED else
@@ -637,17 +629,19 @@ class PanelModel internal constructor(
     }
     private suspend fun login(api: HttpsGateway, save: Boolean) {
         val profile=api.profile
-        val edition=api.checkVersion()
+        val account=AlertAccount.from(profile)
+        if(!notifications.select(account))notificationTap=null
+        val edition=try { api.checkVersion() } catch(e:Problem) {
+            if(e.fault==Fault.VERSION)releaseAlerts(forget=true)
+            throw e
+        }
         if (save) {
             try { withContext(Dispatchers.IO) { vault.save(profile) } }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { throw Problem(Fault.STORAGE) }
         }
         stored=vault.exists
-        val (watch,stamp)=if(stored)withContext(Dispatchers.IO) {
-            vault.watchEnrollment() to runCatching { vault.connectionStamp() }.getOrNull()
-        } else false to null
-        watchingEnrollment=watch
+        if(stored) watchingEnrollment=withContext(Dispatchers.IO) { vault.watchEnrollment() }
         val verified=ObservedGateway(api)
         gateway=verified
         panelEdition=edition
@@ -666,13 +660,16 @@ class PanelModel internal constructor(
         connected=true
         demo=false
         screen=Screen.HOME
-        if(session==SessionKind.API)notifications.attach(stamp)
+        if(session==SessionKind.API) {
+            alertAccount=account
+            notifications.attach(account)
+        }
         load()
     }
 
     private fun reset(auto:Boolean=false,forgetAlerts:Boolean=false) {
-        notifications.detach(forgetAlerts)
-        if(forgetAlerts || !stored)notificationTap=null
+        releaseAlerts(forgetAlerts)
+        if(forgetAlerts)notificationTap=null
         writeOutcome.interrupt()
         previousOperationUnknown=writeOutcome.unknown
         discardDrafts()
@@ -733,6 +730,7 @@ class PanelModel internal constructor(
         if(!demo && (connected || busy || localLock.awaiting)) reset(auto=stored)
     }
     fun leaveForeground() {
+        if(canConfigureAlerts && notifications.provisioning)notifications.disable()
         discardDrafts()
         closeConnections()
         if((copyingSubscription || userPart in setOf(UserPart.SUBSCRIPTION,UserPart.KEYS)) && !writing && form==null) {
@@ -763,7 +761,7 @@ class PanelModel internal constructor(
         if(!localLock.away)return
         relock?.cancel()
         relock=null
-        val same=sameEnrollment(enrolled)
+        val same=enrolled && stored && watchingEnrollment && vault.sameEnrollment()
         if(!localLock.resume(SystemClock.elapsedRealtime(),same))reset(auto=true)
         covered=false
         if(connected && screen in sensitiveToolScreens && !writing && form==null)reload()

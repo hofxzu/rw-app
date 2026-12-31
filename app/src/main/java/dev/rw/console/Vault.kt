@@ -11,8 +11,6 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.security.KeyStore
-import java.security.MessageDigest
-import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -25,11 +23,6 @@ class Vault(context: Context) {
     private val enrollmentAlias = "rw.enrollment.v1"
     private val store get() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     val exists get() = file.baseFile.exists()
-
-    // Called after successful sign-in only. A fresh encryption has a new IV,
-    // even when the same panel is saved again. No hash of a plaintext secret.
-    @Synchronized internal fun connectionStamp():String = Base64.getEncoder().encodeToString(
-        MessageDigest.getInstance("SHA-256").digest(file.readFully()))
 
     private fun key(create: Boolean): SecretKey {
         (store.getKey(alias,null) as? SecretKey)?.let { return it }

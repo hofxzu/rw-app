@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -19,6 +20,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.delay
 import java.time.Instant
 
@@ -41,28 +44,84 @@ import java.time.Instant
     }
 }
 
+@Composable private fun BackgroundKey(alerts:PanelNotifications,cancel:()->Unit) {
+    // Never put this draft or its confirmation in saved state, the ViewModel
+    // or an ActivityResult request. The native password editor clears on release.
+    var secret by remember { mutableStateOf("") }
+    var confirmed by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        secret=""
+        confirmed=false
+        cancel()
+    }
+    SectionRule()
+    Heading(tr("Отдельный токен для чтения","Separate read-only token"))
+    Small(tr("Создайте в панели API-токен только с правами nodes:list для нод и users:list для подписок и трафика. Оставьте только нужные права.",
+        "Create an API token in the panel with only nodes:list for nodes and users:list for subscriptions and traffic. Grant only the permissions you need."))
+    Small(tr("Панель позволяет проверить чтение, но не показывает приложению все права токена. Сверьте их в панели.",
+        "The panel lets the app verify read access but does not report all token permissions. Check them in the panel."),color=amber)
+    Small(tr("Адрес и этот токен сохранятся на устройстве в зашифрованном виде. После первой разблокировки приложение сможет проверять панель без биометрии, даже при заблокированном экране.",
+        "The address and this token will be encrypted on this device. After the first unlock, the app can check the panel without biometrics, even while the screen is locked."))
+    ProtectedSecretField(secret,{secret=it},tr("Фоновый API-токен","Background API token"),
+        modifier=Modifier.fillMaxWidth().testTag("notify-token"),enabled=!alerts.provisioning)
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("notify-confirm")
+        .toggleable(confirmed,enabled=!alerts.provisioning,role=Role.Checkbox) { confirmed=it },
+        verticalAlignment=Alignment.CenterVertically) {
+        Checkbox(checked=confirmed,onCheckedChange=null,enabled=!alerts.provisioning)
+        Spacer(Modifier.width(10.dp))
+        Text(tr("Подтверждаю, что это отдельный токен только для чтения. Разрешаю фоновые проверки.",
+            "I confirm this is a separate read-only token and allow background checks."),style=MaterialTheme.typography.bodyMedium)
+    }
+    Button(onClick={
+        alerts.enable(secret,confirmed)
+        secret=""
+        confirmed=false
+    },enabled=!alerts.provisioning && confirmed && secret.isNotBlank() && alerts.settings.topics.isNotEmpty(),
+        modifier=Modifier.fillMaxWidth().testTag("notify-save"),shape=radius) {
+        Text(if(alerts.provisioning)tr("Проверяем…","Checking…") else tr("Проверить и включить","Verify and enable"))
+    }
+    TextButton(onClick=cancel,modifier=Modifier.testTag("notify-cancel")) { Text(tr("Отмена","Cancel")) }
+}
+
 @Composable internal fun NotificationSettings(m:PanelModel) {
-    if(m.demo || m.session!=SessionKind.API)return
+    if(!m.canConfigureAlerts)return
     val alerts=m.notifications
     val settings=alerts.settings
     val context=LocalContext.current
     var requestEpoch by rememberSaveable { mutableIntStateOf(-1) }
     var denied by rememberSaveable { mutableStateOf(false) }
+    var entering by remember { mutableStateOf(false) }
+    fun cancel() {
+        entering=false
+        if(alerts.provisioning)alerts.disable()
+    }
+    BackHandler(enabled=entering, onBack=::cancel)
+    DisposableEffect(alerts) {
+        onDispose { if(m.canConfigureAlerts && alerts.provisioning)alerts.disable() }
+    }
+    LaunchedEffect(settings.enabled,alerts.granted) {
+        if(settings.enabled || !alerts.granted)entering=false
+    }
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if(requestEpoch==m.signInEpoch && m.connected && !m.covered && m.screen==Screen.NOTIFICATIONS) {
-            denied=!allowed
-            alerts.configure(alerts.settings.copy(enabled=allowed))
+        if(requestEpoch==m.signInEpoch && m.canConfigureAlerts && m.screen==Screen.NOTIFICATIONS) {
+            alerts.refresh()
+            denied=!allowed || !alerts.granted
+            entering=!denied
         }
         requestEpoch=-1
     }
     fun enable(on:Boolean) {
-        if(on && Build.VERSION.SDK_INT>=33 &&
+        if(!on) {
+            entering=false
+            alerts.disable()
+        } else if(Build.VERSION.SDK_INT>=33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) {
             requestEpoch=m.signInEpoch
             permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            alerts.configure(settings.copy(enabled=on))
-            denied=on && !alerts.granted
+            alerts.refresh()
+            denied=!alerts.granted
+            entering=!denied
         }
     }
     LazyColumn(Modifier.fillMaxSize().testTag("notification-settings"),contentPadding=screenPadding(6.dp),
@@ -71,16 +130,36 @@ import java.time.Instant
             AlertSwitch(tr("Уведомления панели","Panel notifications"),"notify-enabled",settings.enabled,::enable)
             Small(tr("Первая проверка запоминает текущее состояние. Уведомления приходят только при изменениях.",
                 "The first check records the current state. Only changes trigger notifications."))
+            if(settings.enabled) {
+                Small(tr("Фоновые проверки могут идти при заблокированном экране. При выключении токен и история проверок удалятся с устройства.",
+                    "Background checks can run while the screen is locked. Turning them off removes the token and check history from this device."))
+                TextButton(onClick=alerts::disable,modifier=Modifier.testTag("notify-remove")) {
+                    Text(tr("Выключить и удалить токен","Turn off and remove token"),color=palette.error)
+                }
+            } else {
+                if(entering && alerts.granted)BackgroundKey(alerts,::cancel)
+                alerts.fault?.let { problem ->
+                    Small(when {
+                        problem==Fault.TOKEN -> tr("Нужен другой действительный API-токен только для чтения. Основной токен использовать нельзя.",
+                            "Use a different, valid read-only API token. The main token cannot be used.")
+                        problem.stopsMonitoring -> tr("Фоновый токен отклонён, истёк или не имеет нужных прав. Проверки выключены. Настройте токен заново.",
+                            "The background token was rejected, expired or lacks permissions. Checks are off. Set up a token again.")
+                        problem==Fault.STORAGE -> tr("Не удалось открыть хранилище фонового токена. Настройте его заново.",
+                            "Could not access background token storage. Set up the token again.")
+                        else -> describe(problem)
+                    },Modifier.testTag("notify-error"),color=palette.error)
+                }
+            }
             if(!alerts.granted)Small(
                 if(denied)tr("Android не разрешил уведомления. Проверки выключены.",
                     "Android denied notifications. Checks are off.")
                 else tr("Для включения разрешите уведомления в Android.",
                     "Allow notifications in Android to enable checks."),
                 Modifier.testTag("notify-permission"),color=amber)
-            if(alerts.blocked.isNotEmpty() && settings.enabled)
+            if(alerts.blocked.isNotEmpty())
                 Small(tr("Отключено в Android","Blocked by Android")+" · "+
                     alerts.blocked.joinToString { it.title.value(m.russian) },color=amber)
-            if(!alerts.granted || settings.enabled)TextButton(onClick={
+            if(!alerts.granted || settings.enabled || alerts.blocked.isNotEmpty())TextButton(onClick={
                 try {
                     context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(Settings.EXTRA_APP_PACKAGE,context.packageName))
@@ -94,11 +173,8 @@ import java.time.Instant
             AlertChoices(AlertSettings.intervals,setOf(settings.minutes),tr(" мин"," min"),"minutes") {
                 alerts.configure(settings.copy(minutes=it))
             }
-            Small(if(m.stored)tr(
-                "Проверки возможны только после входа. В фоне сеанс действует до 5 минут. После блокировки или остановки приложения снова войдите в панель.",
-                "Checks require sign-in. A session can stay active in the background for up to 5 minutes. Sign in again after locking or restarting the app.")
-            else tr("Без сохранённого профиля проверки работают только в открытом приложении. При переходе в фон настройки сбросятся.",
-                "Without a saved profile, checks run only while the app is open. Leaving the app clears these settings."))
+            Small(tr("После перезагрузки разблокируйте устройство один раз. После принудительной остановки снова откройте приложение.",
+                "Unlock the device once after a reboot. Open the app again after a force stop."))
             Small(tr("Время приблизительное. Режим Doze и ограничения фоновой работы, в том числе на Huawei, могут задерживать проверки.",
                 "Timing is approximate. Doze and background restrictions, including those on Huawei devices, can delay checks."))
         } }
@@ -134,7 +210,7 @@ import java.time.Instant
             if(settings.topics.isEmpty())Small(tr("Выберите события, чтобы возобновить проверки.",
                 "Select events to resume checks."),color=amber)
         } }
-        if(settings.enabled || alerts.fault!=null)item { SettingsPanel {
+        if(settings.enabled || alerts.scheduleFailed)item { SettingsPanel {
             if(alerts.scheduleFailed)Small(tr("Android не запланировал фоновые проверки. Проверьте настройки приложения.",
                 "Android could not schedule background checks. Check app settings."),color=amber)
             alerts.fault?.let { Small(describe(it),color=palette.error) }

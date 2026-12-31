@@ -18,31 +18,25 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.UserManager
 import kotlinx.coroutines.Job
-import java.lang.ref.WeakReference
 import java.util.concurrent.TimeUnit
 
 internal const val NOTIFICATION_JOB=701
+// JobScheduler clamps flex to at least five minutes and 5% of the period.
+internal fun alertFlexMinutes(minutes:Int)=maxOf(5,minutes/20)
 private const val ALERT_ACTION="dev.rw.console.NOTIFICATION."
 
 internal fun Intent.notificationAction():String? =
     action?.takeIf { it.startsWith(ALERT_ACTION) }?.removePrefix(ALERT_ACTION)?.takeIf(uuidPattern::matches)
 
-// JobScheduler holds no connection data. Only a live, verified model can run a
-// check. A new process must first pass the normal sign-in and version checks.
+// No job extras, Activity or UI session. Android only starts this service in
+// credential-encrypted mode. Check again before opening any app-private state.
 class NotificationJobService:JobService() {
-    internal companion object {
-        var current=WeakReference<PanelNotifications>(null)
-    }
-
     private var running:Job?=null
     override fun onStartJob(params:JobParameters):Boolean {
-        val session=current.get()
-        if(session==null) {
-            getSystemService(JobScheduler::class.java).cancel(NOTIFICATION_JOB)
-            return false
-        }
-        val job=session.check(scheduled=true) ?: return false
+        if(!getSystemService(UserManager::class.java).isUserUnlocked)return false
+        val job=PanelNotifications.get(this).check(scheduled=true) ?: return false
         running=job
         job.invokeOnCompletion {
             Handler(Looper.getMainLooper()).post {
@@ -73,6 +67,7 @@ class NotificationJobService:JobService() {
 internal interface NotificationSystem {
     fun now():Long=System.currentTimeMillis()
     fun allowed():Boolean
+    fun ready():Boolean
     fun unlocked():Boolean
     fun channels(russian:Boolean)
     fun available(topics:Set<AlertTopic>):Set<AlertTopic>
@@ -92,6 +87,7 @@ internal class AndroidNotifications(private val context:Context):NotificationSys
             manager.areNotificationsEnabled()
     }.getOrDefault(false)
 
+    override fun ready()=context.getSystemService(UserManager::class.java).isUserUnlocked
     override fun unlocked()=!context.getSystemService(KeyguardManager::class.java).isDeviceLocked &&
         context.getSystemService(PowerManager::class.java).isInteractive
 
@@ -109,10 +105,13 @@ internal class AndroidNotifications(private val context:Context):NotificationSys
 
     override fun schedule(minutes:Int):Boolean {
         val interval=TimeUnit.MINUTES.toMillis(minutes.toLong())
-        if(scheduler.getPendingJob(NOTIFICATION_JOB)?.intervalMillis==interval)return true
+        val flex=TimeUnit.MINUTES.toMillis(alertFlexMinutes(minutes).toLong())
+        val current=scheduler.getPendingJob(NOTIFICATION_JOB)
+        if(current?.intervalMillis==interval && current.isPersisted && current.flexMillis==flex)return true
         val job=JobInfo.Builder(NOTIFICATION_JOB,ComponentName(context,NotificationJobService::class.java))
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-            .setPeriodic(interval,TimeUnit.MINUTES.toMillis(5))
+            .setPersisted(true)
+            .setPeriodic(interval,flex)
             .build()
         return scheduler.schedule(job)==JobScheduler.RESULT_SUCCESS
     }

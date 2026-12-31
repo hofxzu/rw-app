@@ -3,23 +3,28 @@ package dev.rw.console
 import android.database.sqlite.SQLiteDatabase
 import java.io.Closeable
 import java.io.File
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 internal data class AlertBatch(val topic:AlertTopic,val counts:Map<Int,Int>,val singleId:String?)
 
-// Only accessed on the serial disk dispatcher. A transient login uses an in-memory
-// database. A saved login keeps opaque keys, threshold marks and the next offset
-// in noBackupFilesDir. Never persist rows from the panel, names or credentials.
-internal class NotificationHistory(file:File?,private val scope:String):Closeable {
+// Accessed only on the serial disk dispatcher. Public progress consists of a
+// random generation, offset and scan counters. No raw entity IDs or dates.
+internal class NotificationHistory(file:File,scope:String,keys:ByteArray):Closeable {
     private val hash=MessageDigest.getInstance("SHA-256")
-    private val db=if(file==null)SQLiteDatabase.create(null)
-        else SQLiteDatabase.openOrCreateDatabase(file,null)
+    private val salt=keys.copyOfRange(0,32)
+    private val secret=SecretKeySpec(keys,32,32,"AES")
+    private val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+    private val db=SQLiteDatabase.openOrCreateDatabase(file,null)
 
     init {
         try {
             db.execSQL("CREATE TABLE IF NOT EXISTS progress(owner TEXT, start INTEGER, users INTEGER, nodes INTEGER)")
-            db.execSQL("CREATE TABLE IF NOT EXISTS marks(id TEXT PRIMARY KEY, topic TEXT, level INTEGER, period INTEGER, scan INTEGER)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS marks(id TEXT PRIMARY KEY, topic TEXT, mark BLOB, scan INTEGER)")
             db.execSQL("CREATE INDEX IF NOT EXISTS marks_by_scan ON marks(topic,scan)")
             val matches=db.rawQuery("SELECT owner FROM progress",null).use { it.moveToFirst() && it.getString(0)==scope }
             if(!matches) {
@@ -43,15 +48,35 @@ internal class NotificationHistory(file:File?,private val scope:String):Closeabl
     }
 
     private fun key(sample:AlertSample):String {
-        val source="$scope/${sample.topic.channel}/${sample.id}"
+        hash.update(salt)
+        val source="${sample.topic.channel}/${sample.id}"
         return Base64.getEncoder().encodeToString(hash.digest(source.encodeToByteArray()))
+    }
+
+    private fun seal(id:String,mark:AlertMark):ByteArray {
+        cipher.init(Cipher.ENCRYPT_MODE,secret)
+        cipher.updateAAD(id.encodeToByteArray())
+        check(cipher.iv.size==12)
+        val plain=ByteBuffer.allocate(12).putInt(mark.level).putLong(mark.period)
+        return cipher.iv+cipher.doFinal(plain.array())
+    }
+
+    private fun unseal(id:String,blob:ByteArray):AlertMark {
+        require(blob.size==40)
+        cipher.init(Cipher.DECRYPT_MODE,secret,GCMParameterSpec(128,blob,0,12))
+        cipher.updateAAD(id.encodeToByteArray())
+        val plain=ByteBuffer.wrap(cipher.doFinal(blob,12,blob.size-12))
+        return AlertMark(plain.int,plain.long)
     }
 
     // Bound SQLite parameters and cursor windows independently of panel size.
     private fun read(ids:Set<String>):Map<String,AlertMark> = buildMap {
         val parameters=ids.joinToString(",") { "?" }
-        db.rawQuery("SELECT id,level,period FROM marks WHERE id IN ($parameters)",ids.toTypedArray()).use {
-            while(it.moveToNext())put(it.getString(0),AlertMark(it.getInt(1),it.getLong(2)))
+        db.rawQuery("SELECT id,mark FROM marks WHERE id IN ($parameters)",ids.toTypedArray()).use {
+            while(it.moveToNext()) {
+                val id=it.getString(0)
+                put(id,unseal(id,it.getBlob(1)))
+            }
         }
     }
 
@@ -75,8 +100,10 @@ internal class NotificationHistory(file:File?,private val scope:String):Closeabl
                     val scan=if(sample.topic==AlertTopic.NODES)nodes else users
                     if(next==null) {
                         if(previous!=null)db.delete("marks","id=?",arrayOf(id))
-                    } else db.execSQL("INSERT OR REPLACE INTO marks VALUES(?,?,?,?,?)",
-                        arrayOf<Any>(id,sample.topic.channel,next.level,next.period,scan))
+                    } else if(previous==next) {
+                        db.execSQL("UPDATE marks SET scan=? WHERE id=?",arrayOf<Any>(scan,id))
+                    } else db.execSQL("INSERT OR REPLACE INTO marks VALUES(?,?,?,?)",
+                        arrayOf<Any>(id,sample.topic.channel,seal(id,next),scan))
                     sample.crossing(previous)?.let { level ->
                         changes.getOrPut(sample.topic) { mutableListOf() }.add(level to sample.id)
                     }
@@ -97,5 +124,8 @@ internal class NotificationHistory(file:File?,private val scope:String):Closeabl
         }
     }
 
-    override fun close()=db.close()
+    override fun close() {
+        salt.fill(0)
+        db.close()
+    }
 }

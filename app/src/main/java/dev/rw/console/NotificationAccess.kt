@@ -30,6 +30,7 @@ internal class AlertCredential private constructor(internal val profile:Profile)
     override fun toString()="AlertCredential(redacted)"
 
     companion object {
+        private val compactJwt=Regex("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
         private val fields=setOf("uuid","username","role","iat","exp","scopes")
         private val reads=setOf(JsonPrimitive("nodes:list"),JsonPrimitive("users:list"))
 
@@ -47,6 +48,7 @@ internal class AlertCredential private constructor(internal val profile:Profile)
         // and any explicit extra privileges. Only a GET can verify read access.
         fun restore(address:String,token:String):AlertCredential {
             val profile=Profile.create(address,token)
+            if(!compactJwt.matches(profile.token))throw Problem(Fault.TOKEN)
             val claims=Profile.claims(profile.token) ?: throw Problem(Fault.TOKEN)
             if(claims.text("role")!="API" || !uuidPattern.matches(claims.text("uuid")) ||
                 claims["username"]?.let { it!=JsonNull }==true || profile.expiresAt==null ||

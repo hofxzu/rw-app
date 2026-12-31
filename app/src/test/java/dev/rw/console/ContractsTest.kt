@@ -247,31 +247,6 @@ class ContractsTest {
         assertEquals("test & +",filters.first().obj().text("value"))
         assertEquals("equals",Json.parseToJsonElement(url.queryParameter("filterModes")!!).obj().text("status"))
     }
-    @Test fun notificationPollUsesExistingReadScopesAndStopsOnThrottling() = https { server,api ->
-        val fixture=Json.parseToJsonElement(demoFile.readText()).obj()
-        val nodes=fixture.getValue("nodes")
-        val row=fixture.items("users").first()
-        server.enqueue(MockResponse().setBody("""{"response":$nodes}"""))
-        server.enqueue(MockResponse().setBody("""{"response":{"total":2,"users":[$row]}}"""))
-        server.enqueue(MockResponse().setResponseCode(429))
-        val result=runBlocking { api.pollAlerts(AlertSettings(enabled=true),0,java.time.Instant.now()) }
-        assertEquals(Fault.RATE_LIMIT,result.fault)
-        assertEquals(1,result.nextStart)
-        assertFalse(result.usersComplete)
-        assertEquals(3,server.requestCount)
-        for((index,path) in listOf("/api/nodes","/api/users","/api/users").withIndex()) {
-            val request=server.takeRequest()
-            val url=request.requestUrl!!
-            assertEquals("GET",request.method)
-            assertEquals("Bearer $TEST_CREDENTIAL",request.getHeader("Authorization"))
-            assertEquals(path,url.encodedPath)
-            if(index>0) {
-                assertEquals((index-1).toString(),url.queryParameter("start"))
-                assertEquals("100",url.queryParameter("size"))
-                assertEquals("""[{"id":"id","desc":false}]""",url.queryParameter("sorting"))
-            }
-        }
-    }
     @Test fun demoIsOfflineAndAnonymous() {
         val contents=demoFile.readText()
         listOf("https:","http:","Bearer ","secret","token","password","@").forEach { assertFalse(contents.contains(it,true)) }

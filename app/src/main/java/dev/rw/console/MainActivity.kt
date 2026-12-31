@@ -31,9 +31,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toDrawable
 import androidx.fragment.app.FragmentActivity
 
-internal fun Context.hasStrongBiometrics()=
-    BiometricManager.from(this).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)==BiometricManager.BIOMETRIC_SUCCESS
-
 class MainActivity : FragmentActivity() {
     private val model by viewModels<PanelModel>()
     private val dockPerf by lazy {if(BuildConfig.FRAME_DIAGNOSTICS)DockPerf(window) else null}
@@ -99,7 +96,7 @@ class MainActivity : FragmentActivity() {
 
     private lateinit var prompt:BiometricPrompt
     private val biometric get()=BiometricManager.from(this)
-    private val enrolled get()=hasStrongBiometrics()
+    private val enrolled get()=biometric.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)==BiometricManager.BIOMETRIC_SUCCESS
     private val locked get()=getSystemService(KeyguardManager::class.java).isDeviceLocked ||
         !getSystemService(PowerManager::class.java).isInteractive
     private val screen=object:BroadcastReceiver() {
@@ -142,8 +139,9 @@ class MainActivity : FragmentActivity() {
             }
             SideEffect {
                 val secure=window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE!=0
-                if(signIn!=secure) {
-                    if(signIn)window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                val protect=signIn || model.screen==Screen.NOTIFICATIONS
+                if(protect!=secure) {
+                    if(protect)window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                     else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 }
             }
@@ -189,9 +187,8 @@ class MainActivity : FragmentActivity() {
     }
     override fun onResume() {
         super.onResume()
-        if(!model.connected)model.notifications.signedOut(model.stored)
         resumeProfile()
-        if(!locked && model.connected && !model.covered)model.notifications.refresh()
+        if(!model.demo)model.notifications.refresh()
         consumePageFile()
     }
     private fun resumeProfile() {

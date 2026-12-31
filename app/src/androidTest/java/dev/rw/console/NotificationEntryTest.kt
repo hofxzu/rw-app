@@ -4,10 +4,12 @@ import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.*
 import android.app.job.JobScheduler
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
@@ -25,13 +27,15 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.time.Instant
-import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
 // Dedicated fresh debug emulator only. Exercise the launcher activity, native
 // credential field, Android permission dialog, channels, job and PendingIntents.
-// Only the clock and the HTTP responses are fixtures. No request can proceed.
+// Both clients terminate in separate mock interceptors. The native job has
+// no access to the fixture's private settings or Keystore namespace.
 @RunWith(AndroidJUnit4::class)
 class NotificationEntryTest {
     @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
@@ -76,10 +80,21 @@ class NotificationEntryTest {
         }
         val calls=AtomicInteger()
         val changes=AtomicInteger()
-        val http={
+        val mainToken=notificationToken(1)
+        val backgroundToken=notificationToken(2)
+        val reads=AtomicInteger()
+        fun http(monitor:Boolean)=
             defaultHttp().addInterceptor { chain ->
                 val request=chain.request()
                 check(request.method=="GET" && request.url.host=="panel.example")
+                val token=if(monitor)backgroundToken else mainToken
+                check(request.header("Authorization")=="Bearer $token")
+                if(monitor) {
+                    check(request.url.encodedPath in setOf("/api/nodes","/api/users"))
+                    reads.incrementAndGet()
+                    if(changes.get()==2)return@addInterceptor Response.Builder().request(request)
+                        .protocol(Protocol.HTTP_1_1).code(403).message("Forbidden").body("".toResponseBody()).build()
+                }
                 calls.incrementAndGet()
                 val changed=changes.get()>0
                 val latestNode=node.withFields("isConnected" to JsonPrimitive(!changed))
@@ -104,6 +119,17 @@ class NotificationEntryTest {
                 Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                     .body(buildJsonObject { put("response",payload) }.toString().toResponseBody()).build()
             }
+        val id="entry-"+UUID.randomUUID()
+        val dir=File(app.cacheDir,id).apply { check(mkdir()) }
+        val context=object:ContextWrapper(app) {
+            override fun getNoBackupFilesDir()=dir
+            override fun getSharedPreferences(name:String,mode:Int)=
+                app.getSharedPreferences(if(name=="notifications")id else name,mode)
+        }
+        val monitor=ui.runOnIdle {
+            PanelNotifications(context,platform,NotificationVault(context,id)) { key ->
+                NotificationGateway(key,http(true))
+            }
         }
         var activity:MainActivity?=null
         lateinit var model:PanelModel
@@ -113,7 +139,7 @@ class NotificationEntryTest {
                 activity=a
                 model=ViewModelProvider(a,object:ViewModelProvider.Factory {
                     override fun <T:ViewModel> create(modelClass:Class<T>):T =
-                        modelClass.cast(PanelModel(app,http,platform))!!
+                        modelClass.cast(PanelModel(app,{http(false)},monitor))!!
                 })[PanelModel::class.java]
             }
             override fun onActivityStarted(a:Activity) {}
@@ -123,15 +149,17 @@ class NotificationEntryTest {
             override fun onActivitySaveInstanceState(a:Activity,b:Bundle) {}
             override fun onActivityDestroyed(a:Activity) {}
         }
-        app.registerActivityLifecycleCallbacks(listener)
-        try {
-            ui.runOnUiThread { host.startActivity(Intent(host,MainActivity::class.java)) }
+        fun signIn() {
             waitFor("address")
             tag("address").performTextReplacement("panel.example")
             tag("credential").performScrollTo()
-            val role=Base64.getUrlEncoder().withoutPadding().encodeToString("""{"role":"API"}""".encodeToByteArray())
-            ui.runOnIdle { checkNotNull(activity).typeSecret("fixture.$role.synthetic") }
+            ui.runOnIdle { checkNotNull(activity).typeSecret(mainToken) }
             tag("connect").performScrollTo().performClick()
+        }
+        app.registerActivityLifecycleCallbacks(listener)
+        try {
+            ui.runOnUiThread { host.startActivity(Intent(host,MainActivity::class.java)) }
+            signIn()
             waitFor("dashboard")
             waitFor("tab-MORE")
             tag("tab-MORE").performClick()
@@ -156,15 +184,33 @@ class NotificationEntryTest {
                 select(list,"notify-enabled")
                 permissionButton("permission_allow_button")
             } else select(list,"notify-enabled")
+            waitFor("notify-token")
+            fun submit(token:String) {
+                tag("notify-token").performScrollTo()
+                ui.runOnIdle {
+                    val screen=checkNotNull(activity)
+                    check(screen.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE!=0)
+                    screen.typeSecret(token)
+                }
+                tag("notify-save").assertIsNotEnabled()
+                select(list,"notify-confirm")
+                select(list,"notify-save")
+            }
+            submit(mainToken)
+            waitFor("notify-error")
+            check(reads.get()==0 && jobs.getPendingJob(NOTIFICATION_JOB)==null)
+            submit(backgroundToken)
             ui.waitUntil(15_000) { model.notifications.settings.enabled && !model.notifications.checking }
-            check(model.notifications.fault==null)
-            check(jobs.getPendingJob(NOTIFICATION_JOB)?.intervalMillis==900_000L)
+            check(model.notifications.fault==null && reads.get()==2)
+            val job=checkNotNull(jobs.getPendingJob(NOTIFICATION_JOB))
+            check(job.isPersisted && job.intervalMillis==900_000L && job.extras.isEmpty)
             check(AlertTopic.entries.all { system.getNotificationChannel(it.channel)!=null })
             check(system.activeNotifications.isEmpty())
             changes.incrementAndGet()
             ui.runOnIdle { platform.clock+=120_000L }
             select(list,"notify-check")
             ui.waitUntil(15_000) { system.activeNotifications.size==3 }
+            check(reads.get()==4)
             val notifications=system.activeNotifications.associate { it.tag to it.notification }
             for(message in notifications.values) {
                 check(message.visibility==Notification.VISIBILITY_PRIVATE)
@@ -179,8 +225,33 @@ class NotificationEntryTest {
             notifications.getValue(AlertTopic.NODES.channel).contentIntent.send()
             waitFor("detail")
             ui.runOnIdle { check(model.screen==Screen.NODE && model.detail?.text("uuid")==node.text("uuid")) }
+            ui.runOnIdle { model.deviceLocked() }
+            waitFor("address")
+            waitFor("notify-remove-signed-out")
+            val before=calls.get()
             notifications.getValue(AlertTopic.EXPIRY.channel).contentIntent.send()
-            ui.waitUntil(15_000) { model.screen==Screen.USER && model.detail?.text("id")==user.text("id") }
+            ui.waitUntil(5_000) { model.notificationTap!=null }
+            ui.runOnIdle { check(!model.connected && model.detail==null && calls.get()==before) }
+            signIn()
+            ui.waitUntil(15_000) { model.screen==Screen.USERS && !model.busy }
+            check(model.notificationTap==null && reads.get()==4)
+            tag("tab-MORE").performClick()
+            select("more","notifications")
+            changes.set(2)
+            ui.runOnIdle { platform.clock+=120_000L }
+            select(list,"notify-check")
+            ui.waitUntil(15_000) { !model.notifications.settings.enabled && !model.notifications.checking }
+            tag(list).performScrollToNode(hasTestTag("notify-error"))
+            ui.runOnIdle {
+                check(model.connected && model.error==null && model.notifications.fault==Fault.FORBIDDEN)
+                check(reads.get()==5 && jobs.getPendingJob(NOTIFICATION_JOB)==null)
+            }
+            changes.set(1)
+            select(list,"notify-enabled")
+            waitFor("notify-token")
+            submit(backgroundToken)
+            ui.waitUntil(15_000) { model.notifications.settings.enabled && !model.notifications.checking }
+            check(jobs.getPendingJob(NOTIFICATION_JOB)!=null && system.activeNotifications.isEmpty())
             tag("tab-MORE").performClick()
             select("more","profile-logout")
             waitFor("address")
@@ -202,6 +273,9 @@ class NotificationEntryTest {
             ui.runOnUiThread {
                 activity?.let { model.logout();it.finish() }
             }
+            ui.waitUntil(5_000) { !File(dir,"notifications.v1").exists() && !File(dir,"notifications.db").exists() }
+            app.deleteSharedPreferences(id)
+            dir.deleteRecursively()
         }
     }
 }

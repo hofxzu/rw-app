@@ -6,34 +6,44 @@ import android.os.SystemClock
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 import java.io.File
-import java.lang.ref.WeakReference
 import java.time.Instant
+import java.util.Locale
 import java.util.UUID
 
-// The same dispatcher orders an old session's close/delete before the next open.
-// Closing a database must also work after the ViewModel's scope is cancelled.
+// Close/delete and a subsequent opt-in must be ordered even across UI lifetimes.
 private val alertDisk=Dispatchers.IO.limitedParallelism(1)
 private val cleanup=CoroutineScope(SupervisorJob()+alertDisk)
 
 internal data class AlertTarget(val topic:AlertTopic,val id:String?)
 
-// Main-thread session owner. The supplied gateway is the one already authorized
-// by PanelModel. No worker opens Vault or keeps a second copy of a profile.
+// Main-thread owner shared by the foreground UI and JobService. The job can be
+// the first component in a new process. It never authenticates the UI.
 internal class PanelNotifications(
-    context:Context,private val scope:CoroutineScope,
-    private val api:()->Gateway?,private val russian:()->Boolean,
-    private val system:NotificationSystem,
-    private val unauthorized:(Fault)->Unit
+    context:Context,private val system:NotificationSystem,
+    private val vault:NotificationVault=NotificationVault(context),
+    private val scope:CoroutineScope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate),
+    private val reader:(AlertCredential)->Gateway={ NotificationGateway(it) }
 ) {
+    companion object {
+        private var instance:PanelNotifications?=null
+        fun get(context:Context):PanelNotifications {
+            val app=context.applicationContext
+            return instance ?: PanelNotifications(app,AndroidNotifications(app)).also { instance=it }
+        }
+    }
+
     private val prefs=context.getSharedPreferences("notifications",Context.MODE_PRIVATE)
+    private val appearance=context.getSharedPreferences("appearance",Context.MODE_PRIVATE)
+    private val russian get()=appearance.getBoolean("ru",Locale.getDefault().language=="ru")
     private val file=File(context.noBackupFilesDir,"notifications.db")
-    private var history:NotificationHistory?=null // alertDisk only
-    private var attached=false
-    private var stamp:String?=null
-    private val saved get()=stamp!=null
-    private var owner=""
+    // Identity by reference additionally distinguishes two UI sessions for
+    // the same panel. A stale Activity must not detach or navigate a new one.
+    private var account by mutableStateOf<AlertAccount?>(null)
+    fun owns(session:AlertAccount?)=session!=null && session===account
+    private var binding:AlertBinding?=null
     private val taps=mutableMapOf<AlertTopic,Pair<String,String?>>()
     private var running:Job?=null
+    private var resetTopics=emptySet<AlertTopic>()
 
     var settings by mutableStateOf(AlertSettings())
         private set
@@ -42,6 +52,8 @@ internal class PanelNotifications(
     var blocked by mutableStateOf(emptySet<AlertTopic>())
         private set
     var checking by mutableStateOf(false)
+        private set
+    var provisioning by mutableStateOf(false)
         private set
     var lastAttempt by mutableLongStateOf(0L)
         private set
@@ -52,50 +64,62 @@ internal class PanelNotifications(
     var scheduleFailed by mutableStateOf(false)
         private set
 
-    // The OS may have killed a transient session or revoked permission while
-    // no Activity or JobService was alive. Never revive work from preferences.
-    fun signedOut(stored:Boolean) {
-        if(attached || NotificationJobService.current.get()!=null)return
-        if(!stored || !system.allowed() || !prefs.contains("owner"))stop(clear=true)
-        else runCatching { system.stop() }
-    }
-
-    fun attach(connectionStamp:String?) {
-        NotificationJobService.current.get()?.takeUnless { it===this }?.detach()
-        if(attached)detach()
-        attached=true
-        stamp=connectionStamp
+    init {
+        granted=system.allowed()
         if(prefs.contains("owner")) {
             try {
-                if(!saved || prefs.getString("stamp",null)!=stamp) {
-                    stop(clear=true)
-                    refresh()
-                    return
-                }
-                owner=prefs.getString("owner",null)!!.also { require(uuidPattern.matches(it)) }
-                settings=AlertSettings(true,
-                    prefs.getStringSet("topics",null)!!.mapTo(mutableSetOf(),AlertTopic::valueOf),
-                    prefs.getInt("minutes",0),prefs.getInt("days",0),
-                    prefs.getStringSet("percentages",null)!!.mapTo(mutableSetOf()) { it.toInt() })
-                lastAttempt=prefs.getLong("attempt",0)
-                for(topic in settings.topics) {
-                    prefs.getString(topic.channel,null)?.let { taps[topic]=it to null }
+                binding=AlertBinding(prefs.getString("owner",null)!!,prefs.getString("stamp",null)!!)
+                if(prefs.contains("stopped")) {
+                    fault=Fault.valueOf(prefs.getString("stopped",null)!!)
+                    erase()
+                } else if(!granted || !prefs.getBoolean("readOnly",false)) {
+                    stop()
+                } else {
+                    settings=AlertSettings(true,
+                        prefs.getStringSet("topics",null)!!.mapTo(mutableSetOf(),AlertTopic::valueOf),
+                        prefs.getInt("minutes",0),prefs.getInt("days",0),
+                        prefs.getStringSet("percentages",null)!!.mapTo(mutableSetOf()) { it.toInt() })
+                    lastAttempt=prefs.getLong("attempt",0)
+                    fault=prefs.getString("fault",null)?.let(Fault::valueOf)
+                    more=prefs.getBoolean("more",false)
+                    resetTopics=prefs.getStringSet("reset",emptySet())!!.mapTo(mutableSetOf(),AlertTopic::valueOf)
+                    for(topic in settings.topics) {
+                        prefs.getString(topic.channel,null)?.let { taps[topic]=it to null }
+                    }
                 }
             } catch(_:RuntimeException) {
-                disable()
-                fault=Fault.STORAGE
+                stop(Fault.STORAGE)
             }
+        } else if(vault.exists || file.exists() || prefs.contains("cleanup")) {
+            // Interrupted provisioning or removal never grants permission to run.
+            stop()
         }
-        refresh()
     }
 
     private fun save():Boolean {
-        if(!saved)return true
-        return prefs.edit().putString("owner",owner).putString("stamp",stamp)
+        val id=binding ?: return false
+        return prefs.edit().remove("stopped").remove("cleanup").putBoolean("readOnly",true)
+            .putString("owner",id.owner).putString("stamp",id.stamp)
             .putStringSet("topics",settings.topics.mapTo(mutableSetOf()) { it.name })
             .putInt("minutes",settings.minutes).putInt("days",settings.days)
             .putStringSet("percentages",settings.percentages.mapTo(mutableSetOf()) { it.toString() })
+            .putStringSet("reset",resetTopics.mapTo(mutableSetOf()) { it.name })
+            .putLong("attempt",lastAttempt).putBoolean("more",more).putString("fault",fault?.name)
             .commit()
+    }
+
+    private fun erase() {
+        val id=binding
+        cleanup.launch {
+            val removed=runCatching { vault.delete() }.isSuccess
+            val cleared=runCatching { !file.exists() || SQLiteDatabase.deleteDatabase(file) }.getOrDefault(false)
+            if(!removed || !cleared)withContext(Dispatchers.Main.immediate) {
+                if(binding===id && !settings.enabled && !provisioning) {
+                    prefs.edit().putBoolean("cleanup",true).apply()
+                    fault=Fault.STORAGE
+                }
+            }
+        }
     }
 
     private fun cancelCheck() {
@@ -106,59 +130,105 @@ internal class PanelNotifications(
 
     private fun dismiss(topic:AlertTopic) {
         taps.remove(topic)
-        if(saved)prefs.edit().remove(topic.channel).apply()
+        prefs.edit().remove(topic.channel).apply()
         runCatching { system.dismiss(topic) }
     }
 
-    private fun stop(clear:Boolean) {
+    // Revoke the generation before another request, disk write or post can run.
+    // Keep only an account-bound error for a rejected key, never its credentials.
+    private fun stop(reason:Fault?=null,keepChoices:Boolean=false) {
         cancelCheck()
-        if(NotificationJobService.current.get()===this)NotificationJobService.current.clear()
+        val previous=binding
+        binding=previous?.takeIf { reason!=null }
+        val edit=prefs.edit().clear()
+        binding?.let { edit.putString("owner",it.owner).putString("stamp",it.stamp).putString("stopped",reason?.name) }
+        val forgotten=edit.commit()
         runCatching { system.stop() }
-        if(clear) {
-            prefs.edit().clear().commit()
-            AlertTopic.entries.forEach { runCatching { system.dismiss(it) } }
-        }
+        AlertTopic.entries.forEach { runCatching { system.dismiss(it) } }
         taps.clear()
-        owner=""
+        provisioning=false
         lastAttempt=0
-        fault=null
+        fault=if(forgotten)reason else Fault.STORAGE
         scheduleFailed=false
         blocked=emptySet()
         more=false
-        settings=AlertSettings()
-        cleanup.launch {
-            runCatching { history?.close() }
-            history=null
-            if(clear && file.exists())runCatching { SQLiteDatabase.deleteDatabase(file) }
+        resetTopics=emptySet()
+        settings=if(keepChoices)settings.copy(enabled=false) else AlertSettings()
+        erase()
+    }
+
+    fun disable()=stop(keepChoices=true)
+
+    // Compare the destination before a fresh login makes any requests. The
+    // account is attached only after the main login and version check succeed.
+    fun select(next:AlertAccount?):Boolean {
+        val match=binding?.matches(next)==true
+        if(!match && binding!=null) {
+            account=null
+            stop()
+        }
+        return match
+    }
+
+    fun attach(verified:AlertAccount?) {
+        if(provisioning && !owns(verified))disable()
+        select(verified)
+        if(!owns(verified))taps.replaceAll { _,tap -> tap.first to null }
+        account=verified
+        refresh()
+    }
+
+    fun detach(forget:Boolean=false) {
+        account=null
+        if(forget || provisioning)stop()
+        else {
+            taps.replaceAll { _,tap -> tap.first to null }
+            if(binding==null) {
+                settings=AlertSettings()
+                fault=null
+            }
         }
     }
 
-    private fun disable() {
-        val off=settings.copy(enabled=false)
-        stop(clear=true)
-        settings=off
+    private fun permission():Boolean {
+        granted=system.allowed()
+        if(!granted && (settings.enabled || provisioning))disable()
+        return granted
     }
 
-    // Only locking a saved profile preserves opt-in and its baseline. Explicit
-    // logout, demo, a fresh login and authorization failures all forget them.
-    fun detach(forget:Boolean=false) {
-        if(forget)NotificationJobService.current.get()?.takeUnless { it===this }?.detach()
-        if(attached || forget)stop(clear=forget || !saved)
-        stamp=null
-        attached=false
+    fun enable(raw:String,confirmed:Boolean) {
+        val signedIn=account ?: return
+        if(settings.enabled || provisioning || !permission() || !system.ready() || !system.unlocked())return
+        val credential=try { AlertCredential.prepare(signedIn,raw,confirmed) }
+        catch(e:Problem) { fault=e.fault;return }
+        val topics=try {
+            system.channels(russian)
+            system.available(settings.topics)
+        } catch(_:RuntimeException) {
+            scheduleFailed=true
+            return
+        }
+        blocked=settings.topics-topics
+        if(topics.isEmpty())return
+        val owner=UUID.randomUUID().toString()
+        val id=AlertBinding(owner,signedIn.stamp(owner))
+        binding=id
+        provisioning=true
+        fault=null
+        // Verify the exact selected GETs and use the replies as the silent baseline.
+        scan(id,settings.copy(enabled=true,topics=topics),credential)
     }
 
     fun configure(next:AlertSettings) {
-        if(!attached || api()==null)return
-        granted=system.allowed()
-        if(!next.enabled || !granted) {
+        if(account==null || provisioning || !system.unlocked())return
+        if(!next.enabled || !permission()) {
             if(settings.enabled)disable()
             settings=next.copy(enabled=false)
             return
         }
-        if(next==settings)return
+        // Only enable() can establish a new generation.
+        if(!settings.enabled || next==settings)return
         val old=settings
-        if(!old.enabled)owner=UUID.randomUUID().toString()
         settings=next
         val reset=buildSet {
             addAll(old.topics-next.topics)
@@ -168,39 +238,19 @@ internal class PanelNotifications(
         if(reset.isNotEmpty()) {
             cancelCheck()
             reset.forEach(::dismiss)
+            resetTopics=resetTopics+reset
         }
-        if(!save()) {
-            disable()
-            fault=Fault.STORAGE
-            return
-        }
-        if(reset.isNotEmpty()) {
-            val id=owner
-            val path=file.takeIf { saved }
-            scope.launch {
-                try { withContext(alertDisk) { database(path,id).forget(reset) } }
-                catch(e:CancellationException) { throw e }
-                catch(_:Exception) {
-                    if(owner==id) {
-                        disable()
-                        fault=Fault.STORAGE
-                    }
-                }
-            }
-        }
-        refresh()
+        if(!save())stop(Fault.STORAGE) else refresh()
     }
 
     fun refresh() {
-        if(!attached)return
-        granted=system.allowed()
-        if(!settings.enabled)return
-        if(!granted) {
-            disable()
+        if(!system.ready() || !permission() || !settings.enabled)return
+        if(!vault.exists) {
+            stop(Fault.STORAGE)
             return
         }
         try {
-            system.channels(russian())
+            system.channels(russian)
             val previous=blocked
             blocked=settings.topics-system.available(settings.topics)
             if((blocked-previous).isNotEmpty())cancelCheck()
@@ -210,86 +260,129 @@ internal class PanelNotifications(
                 system.stop()
                 return
             }
-            NotificationJobService.current=WeakReference(this)
             scheduleFailed=!system.schedule(settings.minutes)
         } catch(_:RuntimeException) {
             scheduleFailed=true
             return
         }
-        check()
+        if(account!=null)check()
     }
 
-    private fun database(path:File?,id:String)=history ?: NotificationHistory(path,id).also { history=it }
+    fun check(scheduled:Boolean=false,manual:Boolean=false):Job? {
+        if(!system.ready() || running!=null)return null
+        if(!settings.enabled || !permission()) {
+            if(scheduled)runCatching { system.stop() }
+            return null
+        }
+        val id=binding ?: return null
+        val wait=when {
+            manual && fault!=Fault.RATE_LIMIT -> 60_000L
+            scheduled && fault!=Fault.RATE_LIMIT -> (settings.minutes-alertFlexMinutes(settings.minutes))*60_000L
+            else -> settings.minutes*60_000L
+        }
+        if(system.now()-lastAttempt in 0L until wait)return null
+        val options=try { settings.copy(topics=system.available(settings.topics)) }
+        catch(_:RuntimeException) {
+            scheduleFailed=true
+            return null
+        }
+        if(options.topics.isEmpty()) {
+            if(scheduled)runCatching { system.stop() }
+            return null
+        }
+        return scan(id,options)
+    }
 
-    private fun verify(gateway:Gateway) {
-        if(!attached || !settings.enabled || !system.unlocked() || api()!==gateway)throw CancellationException()
-        if(!system.allowed()) {
-            granted=false
+    private fun verify(id:AlertBinding) {
+        if(id!==binding || !system.ready() || !permission())throw CancellationException()
+        if(provisioning && (account==null || !system.unlocked())) {
             disable()
             throw CancellationException()
         }
     }
 
-    fun check(scheduled:Boolean=false,manual:Boolean=false):Job? {
-        if(!attached || !settings.enabled || running!=null)return null
-        if(!system.allowed()) {
-            granted=false
-            disable()
-            return null
+    private fun failed(problem:Fault) {
+        when {
+            problem.stopsMonitoring || problem==Fault.STORAGE -> stop(problem,keepChoices=true)
+            provisioning -> {
+                disable()
+                fault=problem
+            }
+            else -> {
+                fault=problem
+                prefs.edit().putString("fault",problem.name).apply()
+            }
         }
+    }
+
+    private fun scan(id:AlertBinding,options:AlertSettings,proposed:AlertCredential?=null):Job {
         val now=system.now()
-        val wait=when {
-            manual && fault!=Fault.RATE_LIMIT -> 60_000L
-            scheduled -> (settings.minutes-5)*60_000L
-            else -> settings.minutes*60_000L
-        }
-        if(now-lastAttempt in 0L until wait || !system.unlocked())return null
-        val gateway=api() ?: return null
-        val options=settings.copy(topics=system.available(settings.topics))
-        if(options.topics.isEmpty())return null
-        val id=owner
-        val path=file.takeIf { saved }
         lastAttempt=now
-        if(saved)prefs.edit().putLong("attempt",now).apply()
+        if(proposed==null)prefs.edit().putLong("attempt",now).apply()
         checking=true
         val job=scope.launch(start=CoroutineStart.LAZY) {
             try {
-                val start=withContext(alertDisk) { database(path,id).offset() }
-                // Leave room for one final bounded HTTP call. Slow pages should
-                // advance the cursor too, without keeping the job alive indefinitely.
-                val until=SystemClock.elapsedRealtime()+60_000L
-                val result=withTimeout(90_000L) {
-                    withContext(Dispatchers.IO) {
-                        gateway.pollAlerts(options,start,Instant.ofEpochMilli(now)) {
-                            if(SystemClock.elapsedRealtime()>=until)throw Problem(Fault.TIMEOUT)
-                            withContext(Dispatchers.Main.immediate) { verify(gateway) }
+                val secrets=withContext(alertDisk) {
+                    if(proposed!=null)AlertSecrets(proposed) else vault.load(id)
+                }
+                secrets.use {
+                    val reset=resetTopics
+                    val start=if(proposed!=null)0 else withContext(alertDisk) {
+                        NotificationHistory(file,id.owner,secrets.historyKeys).use { history ->
+                            history.forget(reset)
+                            history.offset()
+                        }
+                    }
+                    val until=SystemClock.elapsedRealtime()+60_000L
+                    val result=withTimeout(90_000L) {
+                        withContext(Dispatchers.IO) {
+                            reader(secrets.credential).pollAlerts(options,start,Instant.ofEpochMilli(now)) {
+                                if(SystemClock.elapsedRealtime()>=until)throw Problem(Fault.TIMEOUT)
+                                withContext(Dispatchers.Main.immediate) { verify(id) }
+                            }
+                        }
+                    }
+                    verify(id)
+                    if(proposed!=null && result.fault!=null)throw Problem(result.fault)
+                    val messages=withContext(alertDisk) {
+                        val context=currentCoroutineContext()
+                        if(proposed!=null)vault.save(id,secrets)
+                        NotificationHistory(file,id.owner,secrets.historyKeys).use { history ->
+                            history.record(result) { context.ensureActive() }
+                        }
+                    }
+                    verify(id)
+                    resetTopics=resetTopics-reset
+                    more=result.nextStart>0
+                    fault=result.fault
+                    settings=settings.copy(enabled=true)
+                    provisioning=false
+                    if(!save())throw Problem(Fault.STORAGE)
+                    if(proposed!=null)refresh()
+                    else for(batch in messages) {
+                        verify(id)
+                        if(batch.topic !in system.available(settings.topics))continue
+                        val action=UUID.randomUUID().toString()
+                        val target=batch.singleId.takeIf { account!=null && system.unlocked() }
+                        taps[batch.topic]=action to target
+                        prefs.edit().putString(batch.topic.channel,action).apply()
+                        try {
+                            system.post(batch.copy(singleId=null),action,options.days,russian)
+                        } catch(_:SecurityException) {
+                            // Permission may change between the last check and notify().
+                            granted=false
+                            disable()
+                            break
                         }
                     }
                 }
-                verify(gateway)
-                val messages=withContext(alertDisk) {
-                    val context=currentCoroutineContext()
-                    database(path,id).record(result) { context.ensureActive() }
-                }
-                verify(gateway)
-                more=result.nextStart>0
-                fault=result.fault
-                for(batch in messages) {
-                    if(batch.topic !in system.available(settings.topics))continue
-                    val action=UUID.randomUUID().toString()
-                    taps[batch.topic]=action to batch.singleId
-                    if(saved)prefs.edit().putString(batch.topic.channel,action).apply()
-                    system.post(batch,action,options.days,russian())
-                }
             } catch(_:TimeoutCancellationException) {
-                if(isActive)fault=Fault.TIMEOUT
+                if(isActive)failed(Fault.TIMEOUT)
             } catch(e:CancellationException) { throw e }
             catch(e:Problem) {
-                if(isActive && e.fault in setOf(Fault.UNAUTHORIZED,Fault.SESSION_EXPIRED,Fault.ADMIN_RESTRICTED))
-                    unauthorized(e.fault)
-                else if(isActive)fault=e.fault
+                if(isActive)failed(e.fault)
             } catch(_:Exception) {
-                if(isActive)fault=Fault.STORAGE
+                if(isActive)failed(Fault.STORAGE)
             } finally {
                 if(running===currentCoroutineContext().job) {
                     running=null
@@ -303,10 +396,9 @@ internal class PanelNotifications(
     }
 
     fun consume(action:String):AlertTarget? {
-        if(!attached || !settings.enabled || !system.allowed() || !system.unlocked() || api()==null)return null
+        if(binding?.matches(account)!=true || !settings.enabled || !permission() || !system.unlocked())return null
         val (topic,tap)=taps.entries.firstOrNull { it.value.first==action } ?: return null
         dismiss(topic)
-        // After reauthentication only the destination list is retained.
         return AlertTarget(topic,tap.second)
     }
 }
