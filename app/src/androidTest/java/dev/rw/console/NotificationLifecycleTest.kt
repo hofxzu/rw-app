@@ -106,8 +106,8 @@ class NotificationLifecycleTest {
         }
         suspend fun enable() {
             manager.attach(account)
-            manager.configure(options.copy(enabled=false))
-            manager.enable(secondary,true)
+            manager.configure(account,options.copy(enabled=false))
+            manager.enable(account,secondary,true)
             idle()
         }
     }
@@ -143,13 +143,13 @@ class NotificationLifecycleTest {
         assertEquals(0,calls.get())
         granted=true
         manager.refresh()
-        manager.configure(options) // the switch alone is not consent
+        manager.configure(account,options) // the switch alone is not consent
         assertFalse(manager.settings.enabled)
         enable()
         assertEquals(15,scheduled)
         assertEquals(1,calls.get())
         assertNull(manager.check(manual=true))
-        manager.configure(options.copy(minutes=60))
+        manager.configure(account,options.copy(minutes=60))
         assertEquals(60,scheduled)
         granted=false
         tick()
@@ -171,15 +171,15 @@ class NotificationLifecycleTest {
 
     @Test fun invalidUnconfirmedAndForbiddenKeysNeverCreateAnActiveMonitor()=exercise {
         manager.attach(account)
-        manager.configure(options.copy(enabled=false))
-        manager.enable(primary,true)
+        manager.configure(account,options.copy(enabled=false))
+        manager.enable(account,primary,true)
         assertEquals(Fault.TOKEN,manager.fault)
-        manager.enable(secondary,false)
-        manager.enable("invalid",true)
+        manager.enable(account,secondary,false)
+        manager.enable(account,"invalid",true)
         assertFalse(manager.settings.enabled)
         assertEquals(0,calls.get())
         failure=Fault.FORBIDDEN
-        manager.enable(secondary,true)
+        manager.enable(account,secondary,true)
         idle()
         assertEquals(1,calls.get())
         assertFalse(envelope.exists())
@@ -216,21 +216,21 @@ class NotificationLifecycleTest {
         tick()
         val (message,action)=posted.single()
         assertEquals(mapOf(1 to 1),message.counts)
-        assertNull(manager.consume(action))
+        assertNull(manager.consume(account,action))
         restart()
         tick()
         assertEquals(1,posted.size)
         interactive=true
-        assertNull(manager.consume(action))
+        assertNull(manager.consume(account,action))
         manager.attach(account)
-        assertNull(manager.consume(UUID.randomUUID().toString()))
-        assertEquals(AlertTarget(AlertTopic.NODES,null),manager.consume(action))
-        assertNull(manager.consume(action))
+        assertNull(manager.consume(account,UUID.randomUUID().toString()))
+        assertEquals(AlertTarget(AlertTopic.NODES,null),manager.consume(account,action))
+        assertNull(manager.consume(account,action))
         online=true
         tick()
         val restored=posted.single()
         assertEquals(mapOf(0 to 1),restored.first.counts)
-        assertEquals(AlertTarget(AlertTopic.NODES,nodeId),manager.consume(restored.second))
+        assertEquals(AlertTarget(AlertTopic.NODES,nodeId),manager.consume(account,restored.second))
     }
 
     @Test fun changedPanelForgetsTheKeyHistoryAndPendingDestinationBeforeSignIn()=exercise {
@@ -246,7 +246,7 @@ class NotificationLifecycleTest {
         assertTrue(posted.isEmpty())
         assertTrue(preferences.all.isEmpty())
         enable()
-        assertNull(manager.consume(stale))
+        assertNull(manager.consume(account,stale))
         assertTrue(posted.isEmpty())
     }
 
@@ -259,10 +259,17 @@ class NotificationLifecycleTest {
         manager.attach(samePanel)
         assertFalse(manager.owns(account))
         assertTrue(manager.owns(samePanel))
-        assertEquals(AlertTarget(AlertTopic.NODES,null),manager.consume(action))
+        assertNull(manager.consume(account,action))
+        assertEquals(AlertTarget(AlertTopic.NODES,null),manager.consume(samePanel,action))
         val other=checkNotNull(AlertAccount.from(Profile.create(address,notificationToken(3))))
         manager.attach(other)
         assertFalse(manager.owns(samePanel))
+        val before=calls.get()
+        manager.configure(samePanel,options.copy(enabled=false))
+        manager.enable(samePanel,secondary,true)
+        idle()
+        assertEquals(before,calls.get())
+        assertEquals(AlertSettings(),manager.settings)
         assertFalse(manager.settings.enabled)
         erased()
         assertNull(scheduled)
@@ -327,20 +334,20 @@ class NotificationLifecycleTest {
 
     @Test fun categoryOffResetsItsBaselineEvenAcrossProcessDeath()=exercise {
         enable()
-        manager.configure(options.copy(topics=emptySet()))
+        manager.configure(account,options.copy(topics=emptySet()))
         assertNull(scheduled)
         online=false
         tick()
         assertEquals(1,calls.get())
         restart()
         manager.attach(account)
-        manager.configure(options)
+        manager.configure(account,options)
         idle()
         assertTrue(posted.isEmpty())
         online=true
         tick()
         assertEquals(1,posted.size)
-        manager.configure(options.copy(enabled=false))
+        manager.configure(account,options.copy(enabled=false))
         erased()
         assertTrue(posted.isEmpty())
         assertNull(scheduled)
@@ -367,9 +374,9 @@ class NotificationLifecycleTest {
 
     @Test fun leavingDuringVerificationCannotCommitAnOldTokenAfterANewLogin()=exercise {
         manager.attach(account)
-        manager.configure(options.copy(enabled=false))
+        manager.configure(account,options.copy(enabled=false))
         hold=true
-        manager.enable(secondary,true)
+        manager.enable(account,secondary,true)
         started.await()
         assertTrue(manager.provisioning)
         assertFalse(manager.settings.enabled)

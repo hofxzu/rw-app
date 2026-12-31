@@ -104,7 +104,8 @@ class PanelModel internal constructor(
     var stored by mutableStateOf(vault.exists)
         private set
     internal var notificationTap by mutableStateOf<String?>(null)
-    private var alertAccount:AlertAccount?=null
+    internal var alertAccount:AlertAccount?=null
+        private set
     internal val canConfigureAlerts get()=connected && !demo && !covered && session==SessionKind.API &&
         notifications.owns(alertAccount)
 
@@ -117,7 +118,7 @@ class PanelModel internal constructor(
         if(!canConfigureAlerts || busy || writing || form!=null)return
         val action=notificationTap ?: return
         notificationTap=null
-        val target=notifications.consume(action) ?: return
+        val target=notifications.consume(alertAccount,action) ?: return
         val id=target.id
         if(target.topic==AlertTopic.NODES) {
             nodeTerm=""

@@ -10,6 +10,8 @@ import java.util.Base64
 // Only the signed-in UI holds this identity. The monitor never needs a login
 // token, even when the user chose not to save the main connection in Vault.
 internal class AlertAccount private constructor(internal val origin:HttpUrl,internal val uuid:String) {
+    // The process-wide coordinator may retain only this identity while signed in.
+    val session=Any()
     override fun toString()="AlertAccount(redacted)"
 
     fun stamp(owner:String):String {

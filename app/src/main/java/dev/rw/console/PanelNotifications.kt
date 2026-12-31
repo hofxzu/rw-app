@@ -38,8 +38,8 @@ internal class PanelNotifications(
     private val file=File(context.noBackupFilesDir,"notifications.db")
     // Identity by reference additionally distinguishes two UI sessions for
     // the same panel. A stale Activity must not detach or navigate a new one.
-    private var account by mutableStateOf<AlertAccount?>(null)
-    fun owns(session:AlertAccount?)=session!=null && session===account
+    private var uiSession by mutableStateOf<Any?>(null)
+    fun owns(account:AlertAccount?)=account!=null && account.session===uiSession
     private var binding:AlertBinding?=null
     private val taps=mutableMapOf<AlertTopic,Pair<String,String?>>()
     private var running:Job?=null
@@ -164,7 +164,7 @@ internal class PanelNotifications(
     fun select(next:AlertAccount?):Boolean {
         val match=binding?.matches(next)==true
         if(!match && binding!=null) {
-            account=null
+            uiSession=null
             stop()
         }
         return match
@@ -174,12 +174,12 @@ internal class PanelNotifications(
         if(provisioning && !owns(verified))disable()
         select(verified)
         if(!owns(verified))taps.replaceAll { _,tap -> tap.first to null }
-        account=verified
+        uiSession=verified?.session
         refresh()
     }
 
     fun detach(forget:Boolean=false) {
-        account=null
+        uiSession=null
         if(forget || provisioning)stop()
         else {
             taps.replaceAll { _,tap -> tap.first to null }
@@ -196,9 +196,8 @@ internal class PanelNotifications(
         return granted
     }
 
-    fun enable(raw:String,confirmed:Boolean) {
-        val signedIn=account ?: return
-        if(settings.enabled || provisioning || !permission() || !system.ready() || !system.unlocked())return
+    fun enable(signedIn:AlertAccount,raw:String,confirmed:Boolean) {
+        if(!owns(signedIn) || settings.enabled || provisioning || !permission() || !system.ready() || !system.unlocked())return
         val credential=try { AlertCredential.prepare(signedIn,raw,confirmed) }
         catch(e:Problem) { fault=e.fault;return }
         val topics=try {
@@ -219,8 +218,8 @@ internal class PanelNotifications(
         scan(id,settings.copy(enabled=true,topics=topics),credential)
     }
 
-    fun configure(next:AlertSettings) {
-        if(account==null || provisioning || !system.unlocked())return
+    fun configure(signedIn:AlertAccount,next:AlertSettings) {
+        if(!owns(signedIn) || provisioning || !system.unlocked())return
         if(!next.enabled || !permission()) {
             if(settings.enabled)disable()
             settings=next.copy(enabled=false)
@@ -265,7 +264,7 @@ internal class PanelNotifications(
             scheduleFailed=true
             return
         }
-        if(account!=null)check()
+        if(uiSession!=null)check()
     }
 
     fun check(scheduled:Boolean=false,manual:Boolean=false):Job? {
@@ -295,7 +294,7 @@ internal class PanelNotifications(
 
     private fun verify(id:AlertBinding) {
         if(id!==binding || !system.ready() || !permission())throw CancellationException()
-        if(provisioning && (account==null || !system.unlocked())) {
+        if(provisioning && (uiSession==null || !system.unlocked())) {
             disable()
             throw CancellationException()
         }
@@ -363,7 +362,7 @@ internal class PanelNotifications(
                         verify(id)
                         if(batch.topic !in system.available(settings.topics))continue
                         val action=UUID.randomUUID().toString()
-                        val target=batch.singleId.takeIf { account!=null && system.unlocked() }
+                        val target=batch.singleId.takeIf { uiSession!=null && system.unlocked() }
                         taps[batch.topic]=action to target
                         prefs.edit().putString(batch.topic.channel,action).apply()
                         try {
@@ -395,8 +394,8 @@ internal class PanelNotifications(
         return job
     }
 
-    fun consume(action:String):AlertTarget? {
-        if(binding?.matches(account)!=true || !settings.enabled || !permission() || !system.unlocked())return null
+    fun consume(signedIn:AlertAccount?,action:String):AlertTarget? {
+        if(!owns(signedIn) || binding?.matches(signedIn)!=true || !settings.enabled || !permission() || !system.unlocked())return null
         val (topic,tap)=taps.entries.firstOrNull { it.value.first==action } ?: return null
         dismiss(topic)
         return AlertTarget(topic,tap.second)

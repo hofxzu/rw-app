@@ -44,7 +44,7 @@ import java.time.Instant
     }
 }
 
-@Composable private fun BackgroundKey(alerts:PanelNotifications,cancel:()->Unit) {
+@Composable private fun BackgroundKey(alerts:PanelNotifications,account:AlertAccount,cancel:()->Unit) {
     // Never put this draft or its confirmation in saved state, the ViewModel
     // or an ActivityResult request. The native password editor clears on release.
     var secret by remember { mutableStateOf("") }
@@ -73,7 +73,7 @@ import java.time.Instant
             "I confirm this is a separate read-only token and allow background checks."),style=MaterialTheme.typography.bodyMedium)
     }
     Button(onClick={
-        alerts.enable(secret,confirmed)
+        alerts.enable(account,secret,confirmed)
         secret=""
         confirmed=false
     },enabled=!alerts.provisioning && confirmed && secret.isNotBlank() && alerts.settings.topics.isNotEmpty(),
@@ -85,25 +85,26 @@ import java.time.Instant
 
 @Composable internal fun NotificationSettings(m:PanelModel) {
     if(!m.canConfigureAlerts)return
+    val account=m.alertAccount ?: return
     val alerts=m.notifications
     val settings=alerts.settings
     val context=LocalContext.current
     var requestEpoch by rememberSaveable { mutableIntStateOf(-1) }
     var denied by rememberSaveable { mutableStateOf(false) }
-    var entering by remember { mutableStateOf(false) }
+    var entering by remember(account) { mutableStateOf(false) }
     fun cancel() {
         entering=false
-        if(alerts.provisioning)alerts.disable()
+        if(alerts.owns(account) && alerts.provisioning)alerts.disable()
     }
     BackHandler(enabled=entering, onBack=::cancel)
-    DisposableEffect(alerts) {
-        onDispose { if(m.canConfigureAlerts && alerts.provisioning)alerts.disable() }
+    DisposableEffect(account) {
+        onDispose { if(alerts.owns(account) && alerts.provisioning)alerts.disable() }
     }
     LaunchedEffect(settings.enabled,alerts.granted) {
         if(settings.enabled || !alerts.granted)entering=false
     }
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if(requestEpoch==m.signInEpoch && m.canConfigureAlerts && m.screen==Screen.NOTIFICATIONS) {
+        if(requestEpoch==m.signInEpoch && alerts.owns(account) && m.canConfigureAlerts && m.screen==Screen.NOTIFICATIONS) {
             alerts.refresh()
             denied=!allowed || !alerts.granted
             entering=!denied
@@ -111,6 +112,7 @@ import java.time.Instant
         requestEpoch=-1
     }
     fun enable(on:Boolean) {
+        if(!alerts.owns(account))return
         if(!on) {
             entering=false
             alerts.disable()
@@ -133,11 +135,11 @@ import java.time.Instant
             if(settings.enabled) {
                 Small(tr("Фоновые проверки могут идти при заблокированном экране. При выключении токен и история проверок удалятся с устройства.",
                     "Background checks can run while the screen is locked. Turning them off removes the token and check history from this device."))
-                TextButton(onClick=alerts::disable,modifier=Modifier.testTag("notify-remove")) {
+                TextButton(onClick={enable(false)},modifier=Modifier.testTag("notify-remove")) {
                     Text(tr("Выключить и удалить токен","Turn off and remove token"),color=palette.error)
                 }
             } else {
-                if(entering && alerts.granted)BackgroundKey(alerts,::cancel)
+                if(entering && alerts.granted)key(account) { BackgroundKey(alerts,account,::cancel) }
                 alerts.fault?.let { problem ->
                     Small(when {
                         problem==Fault.TOKEN -> tr("Нужен другой действительный API-токен только для чтения. Основной токен использовать нельзя.",
@@ -171,7 +173,7 @@ import java.time.Instant
         item { SettingsPanel {
             Heading(tr("Интервал проверки","Check interval"))
             AlertChoices(AlertSettings.intervals,setOf(settings.minutes),tr(" мин"," min"),"minutes") {
-                alerts.configure(settings.copy(minutes=it))
+                alerts.configure(account,settings.copy(minutes=it))
             }
             Small(tr("После перезагрузки разблокируйте устройство один раз. После принудительной остановки снова откройте приложение.",
                 "Unlock the device once after a reboot. Open the app again after a force stop."))
@@ -184,7 +186,7 @@ import java.time.Instant
                 val active=topic in settings.topics
                 SectionRule()
                 AlertSwitch(topic.title.show(),"notify-${topic.channel}",active) { checked ->
-                    alerts.configure(settings.copy(topics=if(checked)settings.topics+topic else settings.topics-topic))
+                    alerts.configure(account,settings.copy(topics=if(checked)settings.topics+topic else settings.topics-topic))
                 }
                 if(active)when(topic) {
                     AlertTopic.NODES -> Small(tr("Нода недоступна или снова в сети. Отключённые вручную ноды пропускаются.",
@@ -193,7 +195,7 @@ import java.time.Instant
                         Small(tr("За выбранное число дней до окончания подписки и после истечения срока.",
                             "When a subscription expires and this many days before it expires."))
                         AlertChoices(AlertSettings.warnings,setOf(settings.days),tr(" дн."," d"),"days") {
-                            alerts.configure(settings.copy(days=it))
+                            alerts.configure(account,settings.copy(days=it))
                         }
                     }
                     AlertTopic.TRAFFIC -> {
@@ -202,7 +204,7 @@ import java.time.Instant
                         AlertChoices(AlertSettings.thresholds,settings.percentages,"%","percent") { value ->
                             val old=settings.percentages
                             val next=if(value in old)old-value else old+value
-                            if(next.isNotEmpty())alerts.configure(settings.copy(percentages=next))
+                            if(next.isNotEmpty())alerts.configure(account,settings.copy(percentages=next))
                         }
                     }
                 }
@@ -228,7 +230,7 @@ import java.time.Instant
                     }
                     value=true
                 }
-                OutlinedButton(onClick={alerts.check(manual=true)},enabled=ready && !alerts.checking,
+                OutlinedButton(onClick={if(alerts.owns(account))alerts.check(manual=true)},enabled=ready && !alerts.checking,
                     modifier=Modifier.fillMaxWidth().testTag("notify-check"),shape=radius) {
                     Text(when {
                         alerts.checking -> tr("Проверяем…","Checking…")
