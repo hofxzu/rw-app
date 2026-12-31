@@ -53,6 +53,36 @@ class NotificationRulesTest {
             sample.crossing(previous)
         }
 
+    @Test fun pendingCountsMergeWithoutReusingOldActionsOrDetailDestinations() {
+        val topic=AlertTopic.TRAFFIC
+        val first=AlertChanges(topic).apply { add(80,"42") }.batch()
+        assertEquals("42",first.singleId)
+        val retry=first.copy(singleId=null,retry=true)
+        val merged=AlertChanges(topic,retry).apply {
+            add(80,"43")
+            add(100,"44")
+        }.batch()
+        assertEquals(mapOf(80 to 1),retry.counts)
+        assertEquals(mapOf(80 to 2,100 to 1),merged.counts)
+        assertNotEquals(retry.action,merged.action)
+        assertNull(merged.singleId)
+        assertFalse(merged.retry)
+        assertThrows(IllegalArgumentException::class.java) { AlertChanges(AlertTopic.NODES,retry) }
+    }
+
+    @Test fun mergedTransitionsNeverOverflowOrExposeASingleRecord() {
+        val topic=AlertTopic.NODES
+        val prior=AlertBatch(topic,mapOf(1 to Int.MAX_VALUE),null)
+        val changes=AlertChanges(topic,prior)
+        changes.add(1,"node")
+        val capped=changes.batch()
+        assertEquals(Int.MAX_VALUE,capped.counts.getValue(1))
+        assertNull(capped.singleId)
+        val fresh=AlertChanges(topic).apply { add(0,"one");add(0,"two") }.batch()
+        assertEquals(mapOf(0 to 2),fresh.counts)
+        assertNull(fresh.singleId)
+    }
+
     @Test fun explicitOptInAndCategorySelectionControlEveryRead()=runTest {
         assertFalse(AlertSettings().enabled)
         assertTrue(AlertSettings.intervals.all { it>=15 })

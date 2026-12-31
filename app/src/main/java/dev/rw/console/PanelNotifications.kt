@@ -13,6 +13,7 @@ import java.util.UUID
 // Close/delete and a subsequent opt-in must be ordered even across UI lifetimes.
 private val alertDisk=Dispatchers.IO.limitedParallelism(1)
 private val cleanup=CoroutineScope(SupervisorJob()+alertDisk)
+private val AlertTopic.dismissedReceipt get()="dismissed.$channel"
 
 internal data class AlertTarget(val topic:AlertTopic,val id:String?)
 
@@ -71,6 +72,7 @@ internal class PanelNotifications(
                 binding=AlertBinding(prefs.getString("owner",null)!!,prefs.getString("stamp",null)!!)
                 if(prefs.contains("stopped")) {
                     fault=Fault.valueOf(prefs.getString("stopped",null)!!)
+                    cancelSystem()
                     erase()
                 } else if(!granted || !prefs.getBoolean("readOnly",false)) {
                     stop()
@@ -96,9 +98,11 @@ internal class PanelNotifications(
         }
     }
 
-    private fun save():Boolean {
+    private fun save(afterScan:Boolean=false):Boolean {
         val id=binding ?: return false
-        return prefs.edit().remove("stopped").remove("cleanup").putBoolean("readOnly",true)
+        val edit=prefs.edit()
+        for(topic in AlertTopic.entries)if(afterScan || topic in resetTopics)edit.remove(topic.dismissedReceipt)
+        return edit.remove("stopped").remove("cleanup").putBoolean("readOnly",true)
             .putString("owner",id.owner).putString("stamp",id.stamp)
             .putStringSet("topics",settings.topics.mapTo(mutableSetOf()) { it.name })
             .putInt("minutes",settings.minutes).putInt("days",settings.days)
@@ -116,7 +120,7 @@ internal class PanelNotifications(
             if(!removed || !cleared)withContext(Dispatchers.Main.immediate) {
                 if(binding===id && !settings.enabled && !provisioning) {
                     prefs.edit().putBoolean("cleanup",true).apply()
-                    fault=Fault.STORAGE
+                    if(fault==null)fault=Fault.STORAGE
                 }
             }
         }
@@ -129,9 +133,18 @@ internal class PanelNotifications(
     }
 
     private fun dismiss(topic:AlertTopic) {
-        taps.remove(topic)
-        prefs.edit().remove(topic.channel).apply()
+        // A tap is one-shot. Keep proof of a successful post until the next
+        // history transaction, even if the user opens it before SQL cleanup.
+        taps.remove(topic)?.let { (action,_) ->
+            prefs.edit().remove(topic.channel).putString(topic.dismissedReceipt,action).commit()
+        }
         runCatching { system.dismiss(topic) }
+    }
+
+    // The process may die right after the stop marker was committed.
+    private fun cancelSystem() {
+        runCatching { system.stop() }
+        AlertTopic.entries.forEach { runCatching { system.dismiss(it) } }
     }
 
     // Revoke the generation before another request, disk write or post can run.
@@ -143,8 +156,7 @@ internal class PanelNotifications(
         val edit=prefs.edit().clear()
         binding?.let { edit.putString("owner",it.owner).putString("stamp",it.stamp).putString("stopped",reason?.name) }
         val forgotten=edit.commit()
-        runCatching { system.stop() }
-        AlertTopic.entries.forEach { runCatching { system.dismiss(it) } }
+        cancelSystem()
         taps.clear()
         provisioning=false
         lastAttempt=0
@@ -314,6 +326,39 @@ internal class PanelNotifications(
         }
     }
 
+    private suspend fun deliver(id:AlertBinding,options:AlertSettings,messages:List<AlertBatch>) {
+        for(batch in messages) {
+            currentCoroutineContext().ensureActive()
+            verify(id)
+            val topic=batch.topic
+            if(topic !in options.topics || topic !in settings.topics)continue
+            val message=batch.copy(singleId=null)
+            val sent=try {
+                if(topic !in system.available(settings.topics))continue
+                currentCoroutineContext().ensureActive()
+                system.post(message,options.days,russian)
+            } catch(e:CancellationException) { throw e }
+            catch(_:Exception) { false }
+            if(!sent) {
+                // A failed post keeps its aggregate. Revoked permission stops the monitor.
+                if(!permission())return
+                continue
+            }
+            if(binding!==id || !settings.enabled || topic !in settings.topics || topic in resetTopics)return
+            val target=batch.singleId?.takeIf { uiSession!=null && runCatching { system.unlocked() }.getOrDefault(false) }
+            taps[topic]=batch.action to target
+            if(!prefs.edit().putString(topic.channel,batch.action).commit())continue
+            // Only finish the receipt after a successful notify(). Cancellation
+            // still prevents any subsequent posts, reads or changes of owner.
+            withContext(NonCancellable+alertDisk) {
+                try { NotificationHistory.acknowledge(file,id.owner,message) }
+                catch(_:android.database.SQLException) {
+                    // The next transaction also recognizes the saved receipt.
+                }
+            }
+        }
+    }
+
     private fun scan(id:AlertBinding,options:AlertSettings,proposed:AlertCredential?=null):Job {
         val now=system.now()
         lastAttempt=now
@@ -333,21 +378,34 @@ internal class PanelNotifications(
                         }
                     }
                     val until=SystemClock.elapsedRealtime()+60_000L
-                    val result=withTimeout(90_000L) {
-                        withContext(Dispatchers.IO) {
-                            reader(secrets.credential).pollAlerts(options,start,Instant.ofEpochMilli(now)) {
-                                if(SystemClock.elapsedRealtime()>=until)throw Problem(Fault.TIMEOUT)
-                                withContext(Dispatchers.Main.immediate) { verify(id) }
+                    val result=try {
+                        withTimeout(90_000L) {
+                            withContext(Dispatchers.IO) {
+                                reader(secrets.credential).pollAlerts(options,start,Instant.ofEpochMilli(now)) {
+                                    if(SystemClock.elapsedRealtime()>=until)throw Problem(Fault.TIMEOUT)
+                                    withContext(Dispatchers.Main.immediate) { verify(id) }
+                                }
                             }
                         }
+                    } catch(_:TimeoutCancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        AlertPoll(emptyList(),start,false,Fault.TIMEOUT)
+                    } catch(e:Problem) {
+                        // A transient failure leaves marks and cursor intact.
+                        // An authenticated earlier scan may still have pending alerts.
+                        if(e.fault.stopsMonitoring || e.fault==Fault.STORAGE)throw e
+                        AlertPoll(emptyList(),start,false,e.fault)
                     }
                     verify(id)
                     if(proposed!=null && result.fault!=null)throw Problem(result.fault)
+                    val posted=AlertTopic.entries.associateWith { topic ->
+                        taps[topic]?.first ?: prefs.getString(topic.dismissedReceipt,null)
+                    }
                     val messages=withContext(alertDisk) {
                         val context=currentCoroutineContext()
                         if(proposed!=null)vault.save(id,secrets)
                         NotificationHistory(file,id.owner,secrets.historyKeys).use { history ->
-                            history.record(result) { context.ensureActive() }
+                            history.record(result,posted) { context.ensureActive() }
                         }
                     }
                     verify(id)
@@ -356,24 +414,8 @@ internal class PanelNotifications(
                     fault=result.fault
                     settings=settings.copy(enabled=true)
                     provisioning=false
-                    if(!save())throw Problem(Fault.STORAGE)
-                    if(proposed!=null)refresh()
-                    else for(batch in messages) {
-                        verify(id)
-                        if(batch.topic !in system.available(settings.topics))continue
-                        val action=UUID.randomUUID().toString()
-                        val target=batch.singleId.takeIf { uiSession!=null && system.unlocked() }
-                        taps[batch.topic]=action to target
-                        prefs.edit().putString(batch.topic.channel,action).apply()
-                        try {
-                            system.post(batch.copy(singleId=null),action,options.days,russian)
-                        } catch(_:SecurityException) {
-                            // Permission may change between the last check and notify().
-                            granted=false
-                            disable()
-                            break
-                        }
-                    }
+                    if(!save(afterScan=true))throw Problem(Fault.STORAGE)
+                    if(proposed!=null)refresh() else deliver(id,options,messages)
                 }
             } catch(_:TimeoutCancellationException) {
                 if(isActive)failed(Fault.TIMEOUT)
@@ -393,6 +435,8 @@ internal class PanelNotifications(
         job.start()
         return job
     }
+
+    fun hasTap(action:String)=settings.enabled && taps.values.any { it.first==action }
 
     fun consume(signedIn:AlertAccount?,action:String):AlertTarget? {
         if(!owns(signedIn) || binding?.matches(signedIn)!=true || !settings.enabled || !permission() || !system.unlocked())return null

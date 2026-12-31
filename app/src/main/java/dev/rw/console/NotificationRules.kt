@@ -7,11 +7,33 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.UUID
 
 internal enum class AlertTopic(val channel:String,val title:Label) {
     NODES("node_status",Label("Доступность нод","Node availability")),
     EXPIRY("subscription_expiry",Label("Срок подписки","Subscription expiry")),
     TRAFFIC("traffic_usage",Label("Расход трафика","Traffic usage"))
+}
+
+internal data class AlertBatch(
+    val topic:AlertTopic,val counts:Map<Int,Int>,val singleId:String?,
+    val action:String=UUID.randomUUID().toString(),val retry:Boolean=false
+)
+
+// Keep a direct destination only for a single fresh transition. Any merge
+// creates a new receipt so a late acknowledgement cannot remove new events.
+internal class AlertChanges(private val topic:AlertTopic,pending:AlertBatch?=null) {
+    init { require(pending==null || pending.topic==topic) }
+    private val counts=pending?.counts.orEmpty().toMutableMap()
+    private var singleId:String?=null
+
+    fun add(level:Int,id:String) {
+        singleId=if(counts.isEmpty())id else null
+        val count=counts[level] ?: 0
+        if(count<Int.MAX_VALUE)counts[level]=count+1
+    }
+
+    fun batch()=AlertBatch(topic,counts.toMap(),singleId)
 }
 
 internal data class AlertSettings(

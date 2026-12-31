@@ -15,6 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -156,6 +157,18 @@ class NotificationEntryTest {
             ui.runOnIdle { checkNotNull(activity).typeSecret(mainToken) }
             tag("connect").performScrollTo().performClick()
         }
+        fun awaitNewMain(previous:MainActivity) {
+            ui.waitUntil(15_000) {
+                ui.runOnUiThread {
+                    activity!==previous && activity?.lifecycle?.currentState==Lifecycle.State.RESUMED
+                }
+            }
+            ui.waitForIdle()
+        }
+        fun recreateMain() {
+            val previous=ui.runOnIdle { checkNotNull(activity).also { it.recreate() } }
+            awaitNewMain(previous)
+        }
         app.registerActivityLifecycleCallbacks(listener)
         try {
             ui.runOnUiThread { host.startActivity(Intent(host,MainActivity::class.java)) }
@@ -209,7 +222,7 @@ class NotificationEntryTest {
             changes.incrementAndGet()
             ui.runOnIdle { platform.clock+=120_000L }
             select(list,"notify-check")
-            ui.waitUntil(15_000) { system.activeNotifications.size==3 }
+            ui.waitUntil(15_000) { !model.notifications.checking && system.activeNotifications.size==3 }
             check(reads.get()==4)
             val notifications=system.activeNotifications.associate { it.tag to it.notification }
             for(message in notifications.values) {
@@ -229,12 +242,39 @@ class NotificationEntryTest {
             waitFor("address")
             waitFor("notify-remove-signed-out")
             val before=calls.get()
+            val prefs=context.getSharedPreferences("notifications",0)
+            val first=checkNotNull(prefs.getString(AlertTopic.EXPIRY.channel,null))
+            val second=checkNotNull(prefs.getString(AlertTopic.TRAFFIC.channel,null))
+            // Make the first tap the Activity's original launch intent. The
+            // second tap must supersede it even when the first is still valid.
+            val closed=ui.runOnIdle { checkNotNull(activity).also { it.finish() } }
+            ui.waitUntil(15_000) { ui.runOnUiThread { closed.isDestroyed } }
             notifications.getValue(AlertTopic.EXPIRY.channel).contentIntent.send()
-            ui.waitUntil(5_000) { model.notificationTap!=null }
-            ui.runOnIdle { check(!model.connected && model.detail==null && calls.get()==before) }
+            awaitNewMain(closed)
+            waitFor("address")
+            val launched=ui.runOnIdle { checkNotNull(activity) }
+            val earlier=ui.runOnIdle {
+                val intent=launched.intent
+                check(model.notificationTap==first && intent.notificationAction()==first)
+                Intent(intent)
+            }
+            notifications.getValue(AlertTopic.TRAFFIC.channel).contentIntent.send()
+            ui.waitUntil(5_000) { model.notificationTap==second }
+            ui.runOnIdle { check(activity===launched && launched.intent.notificationAction()==second) }
+            recreateMain()
+            waitFor("address")
+            ui.runOnIdle {
+                check(model.notificationTap==second && checkNotNull(activity).intent.notificationAction()==second)
+                check(!model.connected && model.detail==null && calls.get()==before)
+            }
             signIn()
             ui.waitUntil(15_000) { model.screen==Screen.USERS && !model.busy }
-            check(model.notificationTap==null && reads.get()==4)
+            ui.runOnIdle { check(monitor.hasTap(first) && !monitor.hasTap(second)) }
+            recreateMain()
+            ui.runOnIdle {
+                check(model.notificationTap==null && checkNotNull(activity).intent.notificationAction()==null)
+                check(model.screen==Screen.USERS && monitor.hasTap(first) && reads.get()==4)
+            }
             tag("tab-MORE").performClick()
             select("more","notifications")
             changes.set(2)
@@ -258,9 +298,9 @@ class NotificationEntryTest {
             ui.waitUntil(5_000) { system.activeNotifications.isEmpty() }
             check(jobs.getPendingJob(NOTIFICATION_JOB)==null)
             val previous=calls.get()
-            try { notifications.getValue(AlertTopic.TRAFFIC.channel).contentIntent.send() }
-            catch(_:PendingIntent.CanceledException) {}
+            ui.runOnUiThread { host.startActivity(earlier) }
             waitFor("address")
+            ui.runOnIdle { check(model.notificationTap==null) }
             tag("demo").performScrollTo().performClick()
             waitFor("dashboard")
             tag("tab-MORE").performClick()

@@ -30,6 +30,10 @@ private const val ALERT_ACTION="dev.rw.console.NOTIFICATION."
 internal fun Intent.notificationAction():String? =
     action?.takeIf { it.startsWith(ALERT_ACTION) }?.removePrefix(ALERT_ACTION)?.takeIf(uuidPattern::matches)
 
+internal fun Context.notificationIntent(action:String)=Intent(this,MainActivity::class.java)
+    .setAction(ALERT_ACTION+action)
+    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
 // No job extras, Activity or UI session. Android only starts this service in
 // credential-encrypted mode. Check again before opening any app-private state.
 class NotificationJobService:JobService() {
@@ -74,7 +78,7 @@ internal interface NotificationSystem {
     fun schedule(minutes:Int):Boolean
     fun stop()
     fun dismiss(topic:AlertTopic)
-    fun post(batch:AlertBatch,action:String,days:Int,russian:Boolean)
+    fun post(batch:AlertBatch,days:Int,russian:Boolean):Boolean
 }
 
 internal class AndroidNotifications(private val context:Context):NotificationSystem {
@@ -119,15 +123,14 @@ internal class AndroidNotifications(private val context:Context):NotificationSys
     override fun stop()=scheduler.cancel(NOTIFICATION_JOB)
     override fun dismiss(topic:AlertTopic)=manager.cancel(topic.channel,0)
 
-    override fun post(batch:AlertBatch,action:String,days:Int,russian:Boolean) {
+    override fun post(batch:AlertBatch,days:Int,russian:Boolean):Boolean {
         if(Build.VERSION.SDK_INT>=33 &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return
-        if(!manager.areNotificationsEnabled())return
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return false
+        if(!manager.areNotificationsEnabled() || batch.topic !in available(setOf(batch.topic)))return false
         val topic=batch.topic
         // Explicit immutable intent with an opaque one-time action. No panel or
         // entity identifiers, URLs or content from the server reach System UI.
-        val open=Intent(context,MainActivity::class.java).setAction(ALERT_ACTION+action)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val open=context.notificationIntent(batch.action)
         val tap=PendingIntent.getActivity(context,0,open,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT)
         val text=batch.counts.toSortedMap().entries.joinToString("  •  ") { (level,count) ->
             val event=when(topic) {
@@ -146,8 +149,9 @@ internal class AndroidNotifications(private val context:Context):NotificationSys
             .setSmallIcon(R.drawable.ic_brand)
             .setContentTitle(topic.title.value(russian)).setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
-            .setContentIntent(tap).setAutoCancel(true)
+            .setContentIntent(tap).setAutoCancel(true).setOnlyAlertOnce(batch.retry)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(safe).build()
         manager.notify(topic.channel,0,message)
+        return true
     }
 }

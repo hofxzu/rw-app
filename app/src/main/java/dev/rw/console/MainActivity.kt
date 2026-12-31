@@ -31,6 +31,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toDrawable
 import androidx.fragment.app.FragmentActivity
 
+private const val PENDING_NOTIFICATION="pending_notification"
+
 class MainActivity : FragmentActivity() {
     private val model by viewModels<PanelModel>()
     private val dockPerf by lazy {if(BuildConfig.FRAME_DIAGNOSTICS)DockPerf(window) else null}
@@ -110,7 +112,11 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        intent.notificationAction()?.let { model.notificationTap=it }
+        // A retained model or saved state supersedes the original launch intent.
+        // A saved null means the tap was already consumed or discarded.
+        val pending=model.notificationTap ?: if(savedInstanceState==null)intent.notificationAction()
+            else savedInstanceState.getString(PENDING_NOTIFICATION)
+        model.notificationTap=pending?.takeIf(model.notifications::hasTap)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         window.decorView.importantForAutofill=android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         prompt=BiometricPrompt(this,ContextCompat.getMainExecutor(this),object:BiometricPrompt.AuthenticationCallback() {
@@ -138,6 +144,10 @@ class MainActivity : FragmentActivity() {
                 }
             }
             SideEffect {
+                val tap=model.notificationTap
+                if(intent.notificationAction()!=tap) {
+                    setIntent(if(tap==null)Intent(this,MainActivity::class.java) else notificationIntent(tap))
+                }
                 val secure=window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE!=0
                 val protect=signIn || model.screen==Screen.NOTIFICATIONS
                 if(protect!=secure) {
@@ -166,7 +176,13 @@ class MainActivity : FragmentActivity() {
     }
     override fun onNewIntent(intent:Intent) {
         super.onNewIntent(intent)
-        intent.notificationAction()?.let { model.notificationTap=it }
+        val tap=intent.notificationAction()?.takeIf(model.notifications::hasTap) ?: return
+        setIntent(notificationIntent(tap))
+        model.notificationTap=tap
+    }
+    override fun onSaveInstanceState(outState:Bundle) {
+        outState.putString(PENDING_NOTIFICATION,model.notificationTap)
+        super.onSaveInstanceState(outState)
     }
     override fun onDestroy() {
         dockPerf?.stop()
