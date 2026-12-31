@@ -131,6 +131,39 @@ class HttpsGateway private constructor(internal val profile: Profile, private va
     }
 }
 
+// One isolated client per alert scan. Reuse the TLS policy, bounded decoder
+// and cancellation handling only. No management gateway or session fallback.
+internal class NotificationGateway(
+    credential:AlertCredential,builder:OkHttpClient.Builder=defaultHttp()
+):Gateway {
+    private val profile=credential.profile
+    private val client=secureClient(builder)
+    private var nodesRead=false
+    private var pages=0
+
+    override suspend fun exchange(method:String,path:String,query:Map<String,String>,body:JsonElement?):JsonElement {
+        require(method=="GET" && body==null)
+        val allowed=when(path) {
+            "nodes" -> {
+                require(query.isEmpty() && !nodesRead)
+                nodesRead=true
+                emptyMap()
+            }
+            "users" -> {
+                val start=requireNotNull(query["start"]?.toIntOrNull())
+                require(start in 0..Int.MAX_VALUE-ALERT_PAGE_SIZE && pages<ALERT_PAGES)
+                val page=UserFilter(start=start,desc=false).query(ALERT_PAGE_SIZE)
+                require(query==page)
+                pages++
+                page
+            }
+            else -> throw IllegalArgumentException("Unsupported notification route")
+        }
+        if(checkNotNull(profile.expiresAt)<=System.currentTimeMillis())throw Problem(Fault.SESSION_EXPIRED)
+        return client.send(profile.origin,"GET",path,profile,allowed)
+    }
+}
+
 private suspend fun OkHttpClient.send(
     origin: HttpUrl, method: String, path: String, profile: Profile?=null,
     query: Map<String,String> = emptyMap(), body: JsonElement?=null
