@@ -81,6 +81,20 @@
 - **Color:** color wheel, hue, saturation and brightness, HEX input and reset to the default accent.
 - **Adaptability:** phone and tablet layouts, Russian and English, offline demo mode.
 
+### 🔔 Notifications
+
+Notifications are off by default. Choose events, interval and thresholds under **More → Connection → Notifications**. The defaults are 30 minutes between checks, a 3-day expiry warning and traffic alerts at 80% and 100% of a limited plan. The first check silently records the current state. Subsequent checks report threshold crossings, expired subscriptions, node outages and recoveries. Unlimited plans are skipped for traffic alerts.
+
+1. Create a **separate read-only API token** in the panel. Grant only the permissions you need. Use `nodes:list` for nodes and `users:list` for subscriptions and traffic. Exclude full access and write permissions.
+2. Turn on notifications and grant Android permission. Enter the separate token and confirm its permissions. Remnawave 3.4.11 lets the app verify list access but does not report all token permissions. Check them in the panel.
+3. Tap **Verify and enable**. The app encrypts and saves the address and background token on this device even if you chose to leave the main token unsaved. Unlock the device once after a reboot. Checks can then run with the screen locked, without opening the app or using biometrics.
+
+Timing is approximate. Doze and background restrictions, including those on Huawei devices, can delay checks. Reopen the app after a force stop. Each check covers up to 800 users and continues large lists in batches.
+
+Tap a notification to open the affected record during an active session. Multiple events or a fresh sign-in take you to the relevant list. Sign in with the same main token. Set up the background token again if access is denied.
+
+Turning off notifications, signing out, switching connections or entering demo mode deletes the background token and check history from this device. If the main profile is unsaved, you can also turn off checks and remove the background token on the sign-in screen. Revoke the token in the panel.
+
 ## ⬇️ Download
 
 1. Download RW App from the [latest release](https://github.com/hofxzu/rw-app/releases/latest).

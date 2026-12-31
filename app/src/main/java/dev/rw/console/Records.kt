@@ -22,10 +22,11 @@ data class UserFilter(
     val term: String = "", val field: String = "username", val status: String = "",
     val order: String = "id", val desc: Boolean = true, val start: Int = 0
 ) {
-    fun query(): Map<String,String> = buildMap {
+    fun query(size:Int=PAGE_SIZE): Map<String,String> = buildMap {
+        require(size in 1..100)
         require(field in searchFields && order in userSorts && (status.isEmpty() || status in statuses) && start >= 0)
         put("start",start.toString())
-        put("size",PAGE_SIZE.toString())
+        put("size",size.toString())
         val filters = buildJsonArray {
             if (term.isNotBlank()) add(buildJsonObject { put("id",field); put("value",term.trim()) })
             if (status.isNotEmpty()) add(buildJsonObject { put("id","status"); put("value",status) })
@@ -47,8 +48,8 @@ data class UserPage(val rows: List<JsonObject>,val total: Int,val start: Int) {
     val hasNext get() = rows.isNotEmpty() && start+rows.size<total
     fun nextOffset() = if (hasNext) start+rows.size else start
 }
-suspend fun Gateway.users(filter: UserFilter): UserPage {
-    val data = get("users",filter.query()).obj()
+suspend fun Gateway.users(filter: UserFilter,size:Int=PAGE_SIZE): UserPage {
+    val data = get("users",filter.query(size)).obj()
     val rows = data.getValueOrFault("users").arr().map { it.obj().checkedUser() }
     val total = data.required("total").toIntOrNull()?.takeIf { it>=0 } ?: throw Problem(Fault.FORMAT)
     return UserPage(rows,total,filter.start)

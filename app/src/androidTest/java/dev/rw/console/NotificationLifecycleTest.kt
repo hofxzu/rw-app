@@ -1,0 +1,731 @@
+package dev.rw.console
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.database.sqlite.SQLiteDatabase
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.time.Instant
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+
+internal fun notificationToken(id:Long):String {
+    val uuid=UUID(0,id)
+    val payload="""{"uuid":"$uuid","username":null,"role":"API","iat":1000,"exp":4102444800}"""
+    val part=Base64.getUrlEncoder().withoutPadding().encodeToString(payload.encodeToByteArray())
+    return "fixture.$part.synthetic"
+}
+
+// Real Keystore, noBackup envelope, preferences and SQLite in an isolated
+// fixture. Only the clock, Android scheduler, permission and panel are fakes.
+@RunWith(AndroidJUnit4::class)
+class NotificationLifecycleTest {
+    private class Fixture(val context:Context,val suffix:String):NotificationSystem,Gateway {
+        private var scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+        val posted=mutableListOf<Pair<AlertBatch,String>>()
+        val attempts=mutableListOf<AlertBatch>()
+        var publish:(AlertBatch)->Boolean={ true }
+        var onAvailable:(()->Unit)?=null
+        var blocked=emptySet<AlertTopic>()
+        val dismissed=mutableSetOf<AlertTopic>()
+        var granted=true
+        var interactive=true
+        var firstUnlock=true
+        var scheduled:Int?=null
+        var time=Instant.parse("2026-12-01T10:00:00Z").toEpochMilli()
+        val calls=AtomicInteger()
+        val started=CompletableDeferred<Unit>()
+        val finished=CompletableDeferred<Unit>()
+        val resume=CompletableDeferred<Unit>()
+        @Volatile var hold=false
+        @Volatile var online=true
+        @Volatile var failure:Fault?=null
+        val nodeId="00000000-0000-4000-8000-000000000001"
+        val options=AlertSettings(enabled=true,topics=setOf(AlertTopic.NODES),minutes=15)
+        val address="https://panel.example/"
+        val primary=notificationToken(1)
+        val secondary=notificationToken(2)
+        val account=accountFor(address)
+        fun accountFor(origin:String)=checkNotNull(AlertAccount.from(Profile.create(origin,primary)))
+        val preferences=context.getSharedPreferences("notifications",0)
+        val envelope=File(context.noBackupFilesDir,"notifications.v1")
+        val database=File(context.noBackupFilesDir,"notifications.db")
+        val vault get()=NotificationVault(context,suffix)
+        lateinit var manager:PanelNotifications
+        fun restart() {
+            scope.cancel()
+            scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+            // No attach(), Activity, main token or restored UI permission.
+            manager=PanelNotifications(context,this,vault,scope) { key ->
+                check(key.profile.token==secondary && key.profile.origin.toString()==address)
+                this
+            }
+        }
+        fun close() {
+            manager.detach(forget=true)
+            scope.cancel()
+        }
+        override fun now()=time
+        override fun ready()=firstUnlock
+        override fun allowed()=granted
+        override fun unlocked()=interactive
+        override fun channels(russian:Boolean) {}
+        override fun available(topics:Set<AlertTopic>):Set<AlertTopic> {
+            onAvailable?.invoke()
+            return topics-blocked
+        }
+        override fun schedule(minutes:Int):Boolean { scheduled=minutes;return true }
+        override fun stop() { scheduled=null }
+        override fun dismiss(topic:AlertTopic) {
+            dismissed+=topic
+            posted.removeAll { it.first.topic==topic }
+        }
+        override fun post(batch:AlertBatch,days:Int,russian:Boolean):Boolean {
+            check(batch.singleId==null)
+            attempts+=batch
+            if(!publish(batch))return false
+            posted.add(batch to batch.action)
+            return true
+        }
+        override suspend fun exchange(method:String,path:String,query:Map<String,String>,body:JsonElement?):JsonElement {
+            check(method=="GET" && body==null)
+            calls.incrementAndGet()
+            failure?.let { throw Problem(it) }
+            if(path=="users") {
+                check(query==UserFilter(desc=false).query(ALERT_PAGE_SIZE))
+                return buildJsonObject {
+                    put("total",1)
+                    put("users",buildJsonArray {
+                        add(buildJsonObject {
+                            put("id",42)
+                            put("username","fixture")
+                            put("status","ACTIVE")
+                            put("expireAt","2030-01-01T00:00:00Z")
+                            put("trafficLimitBytes",100)
+                            put("userTraffic",buildJsonObject { put("usedTrafficBytes",if(online)0 else 90) })
+                        })
+                    })
+                }
+            }
+            check(path=="nodes" && query.isEmpty())
+            if(hold)try {
+                started.complete(Unit)
+                resume.await()
+            } finally { finished.complete(Unit) }
+            return buildJsonArray {
+                add(buildJsonObject {
+                    put("name","Fixture node")
+                    put("uuid",nodeId)
+                    put("isConnected",online)
+                    put("isDisabled",false)
+                    put("isConnecting",false)
+                })
+            }
+        }
+        suspend fun idle() { while(manager.checking)delay(10) }
+        suspend fun erased() { while(envelope.exists() || database.exists())delay(10) }
+        suspend fun pending()=withContext(Dispatchers.IO) {
+            SQLiteDatabase.openDatabase(database.path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
+                db.rawQuery("SELECT COUNT(*) FROM pending",null).use { rows ->
+                    check(rows.moveToFirst())
+                    rows.getInt(0)
+                }
+            }
+        }
+        suspend fun tick() {
+            time+=900_000
+            manager.check(scheduled=true)?.join()
+            idle()
+        }
+        suspend fun enable(topics:Set<AlertTopic> = options.topics) {
+            manager.attach(account)
+            manager.configure(account,options.copy(enabled=false,topics=topics))
+            manager.enable(account,secondary,true)
+            idle()
+        }
+    }
+
+    private fun exercise(block:suspend Fixture.()->Unit) = runBlocking {
+        val app=InstrumentationRegistry.getInstrumentation().targetContext
+        val id="notification-fixture-"+UUID.randomUUID()
+        val dir=File(app.cacheDir,id).apply { check(mkdir()) }
+        val context=object:ContextWrapper(app) {
+            override fun getNoBackupFilesDir()=dir
+            override fun getSharedPreferences(name:String,mode:Int)=app.getSharedPreferences(id+name,mode)
+        }
+        val fixture=Fixture(context,id)
+        try {
+            withContext(Dispatchers.Main.immediate) {
+                fixture.restart()
+                withTimeout(30_000) { fixture.block() }
+            }
+        } finally {
+            withContext(Dispatchers.Main.immediate) { fixture.close() }
+            withTimeout(5_000) { fixture.erased() }
+            app.deleteSharedPreferences(id+"notifications")
+            app.deleteSharedPreferences(id+"appearance")
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun deniedRevokedAndDisabledNeverPollOrAutoEnable()=exercise {
+        granted=false
+        enable()
+        assertFalse(manager.settings.enabled)
+        assertNull(scheduled)
+        assertEquals(0,calls.get())
+        granted=true
+        manager.refresh()
+        manager.configure(account,options) // the switch alone is not consent
+        assertFalse(manager.settings.enabled)
+        enable()
+        assertEquals(15,scheduled)
+        assertEquals(1,calls.get())
+        assertNull(manager.check(manual=true))
+        manager.configure(account,options.copy(minutes=60))
+        assertEquals(60,scheduled)
+        granted=false
+        tick()
+        erased()
+        assertFalse(manager.settings.enabled)
+        assertNull(scheduled)
+        assertTrue(preferences.all.isEmpty())
+        granted=true
+        manager.refresh()
+        assertEquals(1,calls.get())
+        enable()
+        manager.disable()
+        tick()
+        erased()
+        assertEquals(2,calls.get())
+        assertNull(scheduled)
+        assertTrue(preferences.all.isEmpty())
+    }
+
+    @Test fun invalidUnconfirmedAndForbiddenKeysNeverCreateAnActiveMonitor()=exercise {
+        manager.attach(account)
+        manager.configure(account,options.copy(enabled=false))
+        manager.enable(account,primary,true)
+        assertEquals(Fault.TOKEN,manager.fault)
+        manager.enable(account,secondary,false)
+        manager.enable(account,"invalid",true)
+        assertFalse(manager.settings.enabled)
+        assertEquals(0,calls.get())
+        failure=Fault.FORBIDDEN
+        manager.enable(account,secondary,true)
+        idle()
+        assertEquals(1,calls.get())
+        assertFalse(envelope.exists())
+        assertNull(scheduled)
+        restart()
+        manager.attach(account)
+        assertEquals(Fault.FORBIDDEN,manager.fault)
+        failure=null
+        tick()
+        assertEquals(1,calls.get())
+        enable()
+        assertTrue(manager.settings.enabled)
+    }
+
+    @Test fun coldAndRelockedScansUseOnlyTheSecondaryKeyAndKeepTheBaseline()=exercise {
+        enable()
+        assertTrue(posted.isEmpty())
+        manager.detach()
+        restart()
+        assertEquals(options,manager.settings)
+        assertEquals(1,calls.get())
+        firstUnlock=false
+        interactive=false
+        online=false
+        tick()
+        assertEquals(1,calls.get())
+        firstUnlock=true
+        failure=Fault.NETWORK
+        tick()
+        assertEquals(2,calls.get())
+        assertEquals(Fault.NETWORK,manager.fault)
+        assertTrue(posted.isEmpty())
+        failure=null
+        tick()
+        val (message,action)=posted.single()
+        assertEquals(mapOf(1 to 1),message.counts)
+        assertNull(manager.consume(account,action))
+        restart()
+        tick()
+        assertEquals(1,posted.size)
+        interactive=true
+        assertNull(manager.consume(account,action))
+        manager.attach(account)
+        assertNull(manager.consume(account,UUID.randomUUID().toString()))
+        assertEquals(AlertTarget(AlertTopic.NODES,null),manager.consume(account,action))
+        assertNull(manager.consume(account,action))
+        online=true
+        tick()
+        val restored=posted.single()
+        assertEquals(mapOf(0 to 1),restored.first.counts)
+        assertEquals(AlertTarget(AlertTopic.NODES,nodeId),manager.consume(account,restored.second))
+    }
+
+    @Test fun changedPanelForgetsTheKeyHistoryAndPendingDestinationBeforeSignIn()=exercise {
+        enable()
+        online=false
+        tick()
+        val stale=posted.single().second
+        restart()
+        assertFalse(manager.select(accountFor("https://another.example/")))
+        erased()
+        assertFalse(manager.settings.enabled)
+        assertNull(scheduled)
+        assertTrue(posted.isEmpty())
+        assertTrue(preferences.all.isEmpty())
+        enable()
+        assertNull(manager.consume(account,stale))
+        assertTrue(posted.isEmpty())
+    }
+
+    @Test fun anotherUiSessionCannotReuseARecordIdOrControlTheNewSession()=exercise {
+        enable()
+        online=false
+        tick()
+        val action=posted.single().second
+        val samePanel=accountFor(address)
+        manager.attach(samePanel)
+        assertFalse(manager.owns(account))
+        assertTrue(manager.owns(samePanel))
+        assertNull(manager.consume(account,action))
+        assertEquals(AlertTarget(AlertTopic.NODES,null),manager.consume(samePanel,action))
+        val other=checkNotNull(AlertAccount.from(Profile.create(address,notificationToken(3))))
+        manager.attach(other)
+        assertFalse(manager.owns(samePanel))
+        val before=calls.get()
+        manager.configure(samePanel,options.copy(enabled=false))
+        manager.enable(samePanel,secondary,true)
+        idle()
+        assertEquals(before,calls.get())
+        assertEquals(AlertSettings(),manager.settings)
+        assertFalse(manager.settings.enabled)
+        erased()
+        assertNull(scheduled)
+    }
+
+    @Test fun permissionLostWhileAwaitingResponseCannotCommitOrPost()=exercise {
+        enable()
+        time+=900_000
+        hold=true
+        online=false
+        val job=checkNotNull(manager.check(scheduled=true))
+        started.await()
+        granted=false
+        resume.complete(Unit)
+        job.join()
+        erased()
+        assertFalse(manager.settings.enabled)
+        assertTrue(posted.isEmpty())
+        assertTrue(preferences.all.isEmpty())
+        assertNull(scheduled)
+    }
+
+    @Test fun revokedKeysStopUntilManualReconfigurationAndNeverResumeOnRestart()=exercise {
+        for(problem in listOf(Fault.UNAUTHORIZED,Fault.FORBIDDEN,Fault.SESSION_EXPIRED)) {
+            enable()
+            publish={false}
+            online=!online
+            tick()
+            assertEquals(1,pending())
+            publish={true}
+            val before=calls.get()
+            failure=problem
+            tick()
+            erased()
+            assertFalse(manager.settings.enabled)
+            assertNull(scheduled)
+            failure=null
+            restart()
+            manager.attach(account)
+            assertEquals(problem,manager.fault)
+            tick()
+            assertEquals(before+1,calls.get())
+            assertTrue(posted.isEmpty())
+        }
+    }
+
+    @Test fun interruptedStopCancelsJobAndAllTopicsBeforeAnyNewScan()=exercise {
+        enable()
+        online=false
+        tick()
+        assertNotNull(scheduled)
+        assertTrue(posted.isNotEmpty())
+        val owner=preferences.getString("owner",null)
+        val stamp=preferences.getString("stamp",null)
+        // Simulate process death at the boundary between the durable stop and OS cleanup.
+        check(preferences.edit().clear().putString("owner",owner).putString("stamp",stamp)
+            .putString("stopped",Fault.FORBIDDEN.name).commit())
+        val before=calls.get()
+        repeat(2) {
+            dismissed.clear()
+            restart()
+            assertNull(scheduled)
+            assertTrue(posted.isEmpty())
+            assertEquals(AlertTopic.entries.toSet(),dismissed)
+            erased()
+            manager.attach(account)
+            assertEquals(Fault.FORBIDDEN,manager.fault)
+            assertFalse(manager.settings.enabled)
+            assertEquals(before,calls.get())
+        }
+    }
+
+    @Test fun backgroundRemovalAndRevokedPermissionSurviveProcessDeath()=exercise {
+        enable()
+        granted=false
+        restart()
+        tick()
+        erased()
+        assertTrue(preferences.all.isEmpty())
+        assertNull(scheduled)
+        granted=true
+        manager.refresh()
+        assertFalse(manager.settings.enabled)
+        enable()
+        vault.delete()
+        restart()
+        tick()
+        assertFalse(manager.settings.enabled)
+        assertEquals(Fault.STORAGE,manager.fault)
+        assertNull(scheduled)
+        assertEquals(2,calls.get())
+    }
+
+    @Test fun categoryOffResetsItsBaselineEvenAcrossProcessDeath()=exercise {
+        enable()
+        publish={false}
+        online=false
+        tick()
+        assertEquals(1,pending())
+        manager.configure(account,options.copy(topics=emptySet()))
+        assertNull(scheduled)
+        publish={true}
+        tick()
+        assertEquals(2,calls.get())
+        restart()
+        manager.attach(account)
+        manager.configure(account,options)
+        idle()
+        assertEquals(0,pending())
+        assertTrue(posted.isEmpty())
+        online=true
+        tick()
+        assertEquals(1,posted.size)
+        manager.configure(account,options.copy(enabled=false))
+        erased()
+        assertTrue(posted.isEmpty())
+        assertNull(scheduled)
+    }
+
+    @Test fun logoutCancelsInFlightReadsAndForgetsSchedulingAndHistory()=exercise {
+        enable()
+        time+=900_000
+        hold=true
+        val pending=checkNotNull(manager.check(scheduled=true))
+        started.await()
+        assertNull(manager.check(scheduled=true))
+        manager.detach(forget=true)
+        finished.await()
+        pending.join()
+        assertTrue(pending.isCancelled)
+        assertTrue(preferences.all.isEmpty())
+        assertNull(scheduled)
+        assertTrue(posted.isEmpty())
+        erased()
+        restart()
+        assertFalse(manager.settings.enabled)
+    }
+
+    @Test fun leavingDuringVerificationCannotCommitAnOldTokenAfterANewLogin()=exercise {
+        manager.attach(account)
+        manager.configure(account,options.copy(enabled=false))
+        hold=true
+        manager.enable(account,secondary,true)
+        started.await()
+        assertTrue(manager.provisioning)
+        assertFalse(manager.settings.enabled)
+        manager.detach()
+        manager.attach(accountFor("https://another.example/"))
+        finished.await()
+        tick()
+        assertFalse(manager.settings.enabled)
+        assertFalse(envelope.exists())
+        assertTrue(preferences.all.isEmpty())
+        assertNull(scheduled)
+    }
+
+    @Test fun noPlainIdentifiersAndCorruptOrSwappedCiphertextNeverAuthorizesReads()=exercise {
+        enable()
+        publish={false}
+        online=false
+        tick()
+        assertEquals(1,pending())
+        val forbidden=listOf(address,"panel.example",primary,secondary,nodeId,"Fixture node")
+        val stored=listOf(preferences.all.toString(),envelope.readBytes().decodeToString(),
+            database.readBytes().decodeToString())
+        assertTrue(stored.all { text -> forbidden.none { it in text } })
+        val owner=checkNotNull(preferences.getString("owner",null))
+        val wrong=AlertBinding(owner,accountFor("https://another.example/").stamp(owner))
+        assertThrows(Exception::class.java) { vault.load(wrong).close() }
+        val bytes=envelope.readBytes()
+        bytes[bytes.lastIndex]=(bytes.last().toInt() xor 1).toByte()
+        envelope.writeBytes(bytes)
+        restart()
+        tick()
+        erased()
+        assertEquals(2,calls.get())
+        assertEquals(Fault.STORAGE,manager.fault)
+        assertFalse(manager.settings.enabled)
+        assertNull(scheduled)
+    }
+
+    @Test fun cancellationAfterCommitReplaysTheAggregateOnceAfterRestart()=exercise {
+        enable()
+        assertEquals(0,pending())
+        online=false
+        time+=900_000
+        val scan=checkNotNull(manager.check(scheduled=true))
+        // The next channel check runs on Main after the SQL transaction commits.
+        onAvailable={scan.cancel()}
+        scan.join()
+        onAvailable=null
+        assertTrue(scan.isCancelled)
+        assertTrue(attempts.isEmpty())
+        assertEquals(1,pending())
+        assertFalse(preferences.contains(AlertTopic.NODES.channel))
+        restart()
+        tick()
+        val (message,action)=posted.single()
+        assertTrue(message.retry)
+        assertEquals(mapOf(1 to 1),message.counts)
+        assertEquals(0,pending())
+        manager.attach(account)
+        assertEquals(AlertTarget(AlertTopic.NODES,null),manager.consume(account,action))
+        restart()
+        tick()
+        assertEquals(1,attempts.size)
+    }
+
+    @Test fun skippedAndFailedPostsKeepTheSameReceiptUntilSuccessfulDelivery()=exercise {
+        enable()
+        online=false
+        publish={false}
+        tick()
+        val first=attempts.single()
+        assertFalse(first.retry)
+        assertFalse(manager.hasTap(first.action))
+        assertEquals(1,pending())
+        publish={throw IllegalStateException("Fixture notification service unavailable")}
+        tick()
+        assertTrue(manager.settings.enabled)
+        assertEquals(1,pending())
+        assertTrue(posted.isEmpty())
+        assertFalse(preferences.contains(AlertTopic.NODES.channel))
+        restart()
+        blocked=setOf(AlertTopic.NODES)
+        tick()
+        assertEquals(2,attempts.size)
+        assertEquals(1,pending())
+        blocked=emptySet()
+        publish={true}
+        failure=Fault.NETWORK
+        tick()
+        assertEquals(Fault.NETWORK,manager.fault)
+        assertEquals(first.action,posted.single().second)
+        assertTrue(attempts.all { it.action==first.action && it.counts==mapOf(1 to 1) })
+        assertTrue(manager.hasTap(first.action))
+        assertEquals(0,pending())
+        failure=null
+        restart()
+        tick()
+        assertEquals(3,attempts.size)
+    }
+
+    @Test fun oneFailedTopicDoesNotBlockOrReplayASuccessfulTopic()=exercise {
+        enable(setOf(AlertTopic.NODES,AlertTopic.TRAFFIC))
+        assertTrue(attempts.isEmpty())
+        publish={it.topic!=AlertTopic.NODES}
+        online=false
+        tick()
+        assertEquals(AlertTopic.TRAFFIC,posted.single().first.topic)
+        assertEquals(1,pending())
+        restart()
+        publish={true}
+        tick()
+        assertEquals(listOf(AlertTopic.TRAFFIC,AlertTopic.NODES),posted.map { it.first.topic })
+        assertEquals(0,pending())
+        tick()
+        assertEquals(3,attempts.size)
+    }
+
+    @Test fun failedReplacementLeavesThePreviousTapIntact()=exercise {
+        enable()
+        online=false
+        tick()
+        val first=posted.single().second
+        publish={false}
+        online=true
+        tick()
+        val replacement=attempts.last().action
+        assertNotEquals(first,replacement)
+        assertFalse(manager.hasTap(replacement))
+        assertEquals(AlertTarget(AlertTopic.NODES,nodeId),manager.consume(account,first))
+        publish={true}
+        tick()
+        assertEquals(replacement,posted.single().second)
+        assertNull(manager.consume(account,first))
+        assertEquals(AlertTarget(AlertTopic.NODES,null),manager.consume(account,replacement))
+    }
+
+    @Test fun consumingATapBeforeSqlRecoveryDoesNotRequeueTheDeliveredAlert()=exercise {
+        enable()
+        online=false
+        publish={false}
+        tick()
+        val batch=attempts.single()
+        // Recreate the state after notify() and the tap commit but before the SQL acknowledgement.
+        publish={true}
+        check(post(batch,options.days,false))
+        check(preferences.edit().putString(batch.topic.channel,batch.action).commit())
+        assertEquals(1,pending())
+        restart()
+        manager.attach(account)
+        assertEquals(AlertTarget(batch.topic,null),manager.consume(account,batch.action))
+        restart()
+        assertFalse(manager.hasTap(batch.action))
+        tick()
+        assertEquals(0,pending())
+        assertEquals(2,attempts.size)
+        assertTrue(posted.isEmpty())
+        assertTrue(preferences.all.values.none { it==batch.action })
+    }
+
+    @Test fun cancellationAfterFirstPostAcknowledgesOnlyTheSuccessfulTopic()=exercise {
+        enable(setOf(AlertTopic.NODES,AlertTopic.TRAFFIC))
+        online=false
+        time+=900_000
+        val scan=checkNotNull(manager.check(scheduled=true))
+        publish={scan.cancel();true}
+        scan.join()
+        assertTrue(scan.isCancelled)
+        assertEquals(AlertTopic.NODES,posted.single().first.topic)
+        assertEquals(1,pending())
+        restart()
+        publish={true}
+        tick()
+        assertEquals(listOf(AlertTopic.NODES,AlertTopic.TRAFFIC),posted.map { it.first.topic })
+        assertTrue(posted.last().first.retry)
+        assertEquals(0,pending())
+        tick()
+        assertEquals(2,attempts.size)
+    }
+
+    @Test fun logoutDisableAndPanelChangesDiscardUndeliveredCounts()=exercise {
+        repeat(3) { reason ->
+            enable()
+            publish={false}
+            online=!online
+            tick()
+            assertEquals(1,pending())
+            when(reason) {
+                0 -> manager.detach(forget=true)
+                1 -> manager.disable()
+                else -> manager.select(accountFor("https://another.example/"))
+            }
+            erased()
+            assertNull(scheduled)
+            assertTrue(preferences.all.isEmpty())
+            restart()
+            publish={true}
+            enable()
+            tick()
+            assertTrue(posted.isEmpty())
+            assertEquals(0,pending())
+        }
+    }
+
+    @Test fun partialScansKeepIndependentTopicsAndLateAcknowledgementsCannotEraseNewCounts()=exercise {
+        withContext(Dispatchers.IO) {
+            val file=File(context.noBackupFilesDir,"partial.db")
+            val keys=ByteArray(AlertSecrets.KEY_BYTES) { it.toByte() }
+            val nodes=AlertTopic.NODES
+            val traffic=AlertTopic.TRAFFIC
+            fun node(level:Int)=AlertSample(nodes,nodeId,AlertMark(level))
+            fun usage(level:Int)=AlertSample(traffic,"42",AlertMark(level))
+            val partial=AlertPoll(listOf(node(1),usage(80)),100,false,Fault.SERVER)
+            val baseline=partial.copy(samples=listOf(node(0),usage(0)),nextStart=0,fault=null)
+            fun record(poll:AlertPoll,owner:String="first")=NotificationHistory(file,owner,keys).use { history ->
+                history.record(poll) {}.associateBy { it.topic }
+            }
+            assertTrue(record(baseline).isEmpty())
+            val first=record(partial)
+            val outage=first.getValue(nodes)
+            val threshold=first.getValue(traffic)
+            assertEquals(nodeId,outage.singleId)
+            assertEquals("42",threshold.singleId)
+            assertTrue(NotificationHistory.acknowledge(file,"first",threshold))
+            assertFalse(NotificationHistory.acknowledge(file,"first",threshold))
+            val retry=record(partial.copy(samples=emptyList())).values.single()
+            assertEquals(outage.action,retry.action)
+            assertEquals(mapOf(1 to 1),retry.counts)
+            assertNull(retry.singleId)
+            val merged=record(partial.copy(samples=listOf(node(0)))).values.single()
+            assertNotEquals(outage.action,merged.action)
+            assertEquals(mapOf(1 to 1,0 to 1),merged.counts)
+            assertNull(merged.singleId)
+            assertFalse(NotificationHistory.acknowledge(file,"first",outage))
+            assertFalse(NotificationHistory.acknowledge(file,"other",merged))
+            assertEquals(merged.action,record(partial.copy(samples=emptyList())).values.single().action)
+            assertTrue(record(baseline,"second").isEmpty())
+            assertFalse(NotificationHistory.acknowledge(file,"first",merged))
+            assertEquals(2,record(partial,"second").size)
+            assertTrue(SQLiteDatabase.deleteDatabase(file))
+            assertFalse(NotificationHistory.acknowledge(file,"second",outage))
+            assertFalse(file.exists())
+        }
+    }
+
+    @Test fun interruptedBatchRollsBackTheCursorMarksAndPendingCountsTogether()=exercise {
+        withContext(Dispatchers.IO) {
+            val file=File(context.noBackupFilesDir,"checkpoint.db")
+            val keys=ByteArray(AlertSecrets.KEY_BYTES) { it.toByte() }
+            fun batch(level:Int,offset:Int)=AlertPoll((1..800).map {
+                AlertSample(AlertTopic.TRAFFIC,it.toString(),AlertMark(level))
+            },offset,false,null)
+            NotificationHistory(file,"first",keys).use { history ->
+                var checkpoints=0
+                assertTrue(history.record(batch(0,80)) { checkpoints++ }.isEmpty())
+                var checks=0
+                assertThrows(CancellationException::class.java) {
+                    history.record(batch(80,160)) { if(++checks==checkpoints)throw CancellationException() }
+                }
+            }
+            NotificationHistory(file,"first",keys).use { history ->
+                assertEquals(80,history.offset())
+                val message=history.record(batch(80,160)) {}.single()
+                assertEquals(mapOf(80 to 800),message.counts)
+                assertNull(message.singleId)
+                // Simulate process death after the successful tap was saved but before SQL deletion.
+                val receipt=mapOf(message.topic to message.action)
+                assertTrue(history.record(batch(80,160),receipt) {}.isEmpty())
+                assertTrue(history.record(batch(80,160)) {}.isEmpty())
+            }
+            NotificationHistory(file,"second",keys).use { history ->
+                assertEquals(0,history.offset())
+                assertTrue(history.record(batch(100,80)) {}.isEmpty())
+            }
+        }
+    }
+}
