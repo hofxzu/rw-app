@@ -11,10 +11,16 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import java.time.LocalDate
 
 internal fun notificationToken(id:Long):String {
     val uuid=UUID(0,id)
@@ -47,6 +53,8 @@ class NotificationLifecycleTest {
         @Volatile var hold=false
         @Volatile var online=true
         @Volatile var failure:Fault?=null
+        @Volatile var forbidden=emptySet<String>()
+        var connectivity:AlertNetwork?=AlertNetwork(10,true)
         val nodeId="00000000-0000-4000-8000-000000000001"
         val options=AlertSettings(enabled=true,topics=setOf(AlertTopic.NODES),minutes=15)
         val address="https://panel.example/"
@@ -73,6 +81,7 @@ class NotificationLifecycleTest {
             scope.cancel()
         }
         override fun now()=time
+        override fun network()=connectivity
         override fun ready()=firstUnlock
         override fun allowed()=granted
         override fun unlocked()=interactive
@@ -98,6 +107,7 @@ class NotificationLifecycleTest {
             check(method=="GET" && body==null)
             calls.incrementAndGet()
             failure?.let { throw Problem(it) }
+            if(path in forbidden)throw Problem(Fault.FORBIDDEN)
             if(path=="users") {
                 check(query==UserFilter(desc=false).query(ALERT_PAGE_SIZE))
                 return buildJsonObject {
@@ -129,7 +139,7 @@ class NotificationLifecycleTest {
                 })
             }
         }
-        suspend fun idle() { while(manager.checking)delay(10) }
+        suspend fun idle() { while(manager.checking || manager.loadingTargets)delay(10) }
         suspend fun erased() { while(envelope.exists() || database.exists())delay(10) }
         suspend fun pending()=withContext(Dispatchers.IO) {
             SQLiteDatabase.openDatabase(database.path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
@@ -173,6 +183,558 @@ class NotificationLifecycleTest {
             app.deleteSharedPreferences(id+"appearance")
             dir.deleteRecursively()
         }
+    }
+
+    @Test fun panelOutagesNeedAStableDeviceNetworkAndTwoSeparateJobs()=exercise {
+        enable(setOf(AlertTopic.NODES,AlertTopic.PANEL))
+        assertTrue(posted.isEmpty())
+        failure=Fault.SERVER
+        tick()
+        assertTrue(posted.isEmpty())
+        val before=calls.get()
+        connectivity=null
+        tick()
+        assertTrue(manager.unverifiedNetwork)
+        assertEquals(before,calls.get())
+        connectivity=AlertNetwork(10,false)
+        failure=Fault.TIMEOUT
+        repeat(2) { tick() }
+        assertTrue(posted.isEmpty())
+        connectivity=AlertNetwork(11,true)
+        tick()
+        assertTrue(posted.isEmpty())
+        restart()
+        failure=Fault.NETWORK
+        tick()
+        assertEquals(AlertTopic.PANEL,posted.single().first.topic)
+        assertEquals(mapOf(1 to 1),posted.single().first.counts)
+        assertNull(manager.check(manual=true))
+        val failed=calls.get()
+        tick()
+        assertEquals(failed,calls.get()) // durable backoff without another scheduled job
+        failure=null
+        tick()
+        assertEquals(mapOf(0 to 1),posted.last().first.counts)
+        tick()
+        assertEquals(2,attempts.size)
+        assertTrue(posted.all { it.first.topic==AlertTopic.PANEL })
+        online=false
+        tick()
+        assertEquals(AlertTopic.NODES,posted.last().first.topic)
+    }
+
+    @Test fun blockedNodeChannelKeepsApprovedDiagnosticsActive()=exercise {
+        blocked=setOf(AlertTopic.NODES)
+        enable(setOf(AlertTopic.NODES,AlertTopic.PANEL))
+        assertTrue(posted.isEmpty())
+        assertEquals(15,scheduled)
+        assertEquals(1,calls.get())
+        online=false
+        failure=Fault.NETWORK
+        tick()
+        assertTrue(posted.isEmpty())
+        tick()
+        val (down,downAction)=posted.single()
+        assertEquals(AlertTopic.PANEL,down.topic)
+        assertEquals(mapOf(1 to 1),down.counts)
+        assertTrue(attempts.none { it.topic==AlertTopic.NODES })
+        failure=null
+        time+=2_000_000
+        manager.check(scheduled=true)?.join()
+        idle()
+        val (back,backAction)=posted.last()
+        assertEquals(AlertTopic.PANEL,back.topic)
+        assertEquals(mapOf(0 to 1),back.counts)
+        assertNotEquals(downAction,backAction)
+        assertEquals(2,posted.size)
+        assertTrue(attempts.none { it.topic==AlertTopic.NODES })
+        assertTrue(calls.get()>=4)
+    }
+
+    @Test fun oneForbiddenRouteDoesNotDisableTheTokenOrSpamDiagnostics()=exercise {
+        enable(setOf(AlertTopic.ACCESS,AlertTopic.NODES,AlertTopic.TRAFFIC,AlertTopic.PANEL))
+        forbidden=setOf("nodes")
+        online=false
+        tick()
+        assertTrue(manager.settings.enabled)
+        assertEquals(setOf(AlertSource.NODES),manager.denied)
+        assertEquals(setOf(AlertTopic.TRAFFIC,AlertTopic.ACCESS),posted.map { it.first.topic }.toSet())
+        val partial=calls.get()
+        restart()
+        tick()
+        assertEquals(partial+1,calls.get())
+        assertEquals(2,posted.size)
+        time+=120_000L
+        manager.check(manual=true)?.join()
+        assertEquals(partial+3,calls.get())
+        assertEquals(2,posted.size)
+        forbidden=emptySet()
+        time+=120_000L
+        manager.check(manual=true)?.join()
+        assertTrue(manager.denied.isEmpty())
+        assertEquals(2,attempts.size) // first successful observation after re-enabling is silent
+        assertEquals(AlertTopic.TRAFFIC,posted.single().first.topic)
+        // A restarted process has no attached UI session until the screen reopens.
+        assertNull(manager.history(account))
+        manager.attach(account)
+        assertEquals(2,checkNotNull(manager.history(account)).size)
+        online=true
+        tick()
+        assertEquals(AlertTopic.NODES,posted.last().first.topic)
+        assertEquals(mapOf(0 to 1),posted.last().first.counts)
+    }
+
+    @Test fun failedScopeWarningStaysQueuedOnlyWhileAccessIsDenied()=exercise {
+        enable(setOf(AlertTopic.ACCESS,AlertTopic.NODES,AlertTopic.TRAFFIC))
+        forbidden=setOf("users")
+        publish={false}
+        tick()
+        assertEquals(AlertTopic.ACCESS,attempts.single().topic)
+        assertEquals(1,pending())
+        tick()
+        assertEquals(2,attempts.size)
+        assertEquals(attempts.first().action,attempts.last().action)
+        assertTrue(attempts.last().retry)
+        publish={true}
+        forbidden=emptySet()
+        time+=120_000L
+        manager.check(manual=true)?.join()
+        assertTrue(manager.denied.isEmpty())
+        assertEquals(0,pending())
+        assertTrue(posted.isEmpty())
+        assertTrue(checkNotNull(manager.history(account)).isEmpty())
+        forbidden=setOf("users")
+        tick()
+        assertEquals(AlertTopic.ACCESS,posted.single().first.topic)
+        assertNotEquals(attempts.first().action,posted.single().second)
+    }
+
+    @Test fun addingAForbiddenSourceAfterConsentReportsOnceAndKeepsTheOldRead()=exercise {
+        enable(setOf(AlertTopic.ACCESS,AlertTopic.NODES))
+        val next=manager.settings.copy(topics=manager.settings.topics+AlertTopic.TRAFFIC)
+        forbidden=setOf("users")
+        manager.configure(account,next,confirmReads=true)
+        tick()
+        assertEquals(AlertTopic.ACCESS,posted.single().first.topic)
+        time+=120_000L
+        manager.check(manual=true)?.join()
+        assertEquals(1,posted.size)
+        online=false
+        tick()
+        assertEquals(AlertTopic.NODES,posted.last().first.topic)
+        assertTrue(manager.settings.enabled)
+    }
+
+    @Test fun failedVerificationKeepsTheDraftButRemovingTheTokenNeverBroadensAFilter()=exercise {
+        val draft=options.copy(enabled=false,targets=AlertTargets(nodes=setOf(nodeId)))
+        manager.attach(account)
+        manager.configure(account,draft)
+        connectivity=null
+        manager.enable(account,secondary,true)
+        idle()
+        assertTrue(manager.unverifiedNetwork)
+        assertEquals(draft,manager.settings)
+        assertEquals(0,calls.get())
+        assertFalse(envelope.exists())
+        connectivity=AlertNetwork(11,true)
+        manager.enable(account,secondary,true)
+        idle()
+        assertEquals(draft.copy(enabled=true),manager.settings)
+        manager.disable()
+        erased()
+        assertEquals(AlertTargets(),manager.settings.targets)
+        assertFalse(AlertTopic.NODES in manager.settings.topics)
+    }
+
+    @Test fun terminalTokenEventsAreOptInOneShotAndBoundToTheProfile()=exercise {
+        for((reason,level) in listOf(Fault.UNAUTHORIZED to 401,Fault.FORBIDDEN to 403,Fault.SESSION_EXPIRED to 2)) {
+            failure=null
+            enable(setOf(AlertTopic.ACCESS,AlertTopic.NODES))
+            failure=reason
+            tick()
+            erased()
+            assertFalse(manager.settings.enabled)
+            assertNull(scheduled)
+            val (notice,action)=posted.single()
+            assertEquals(AlertTopic.ACCESS,notice.topic)
+            assertEquals(mapOf(level to 1),notice.counts)
+            val before=calls.get()
+            restart()
+            tick()
+            assertEquals(before,calls.get())
+            assertEquals(1,posted.size)
+            assertNull(manager.consume(account,action))
+            manager.attach(account)
+            assertEquals(AlertTarget(AlertTopic.ACCESS,null),manager.consume(account,action))
+            assertNull(manager.consume(account,action))
+            assertTrue(posted.isEmpty())
+        }
+    }
+
+    @Test fun encryptedSelectionIsRestoredBeforeAColdReadAndCannotCrossProfiles()=exercise {
+        val other=UUID(0,7).toString()
+        val targets=AlertTargets(nodes=setOf(other),users=setOf("9007199254740991"))
+        val selected=options.copy(targets=targets)
+        manager.attach(account)
+        manager.configure(account,selected.copy(enabled=false))
+        manager.enable(account,secondary,true)
+        idle()
+        val cipher=checkNotNull(preferences.getString("targets",null))
+        for(value in listOf(other,"9007199254740991",nodeId,address,secondary))
+            assertFalse(preferences.all.toString().contains(value))
+        val owner=checkNotNull(preferences.getString("owner",null))
+        val wrong=AlertBinding(owner,accountFor("https://another.example/").stamp(owner))
+        assertThrows(Exception::class.java) { vault.openTargets(wrong,cipher) }
+        restart()
+        online=false
+        tick()
+        assertEquals(selected,manager.settings)
+        assertTrue(posted.isEmpty())
+        manager.attach(account)
+        manager.configure(account,options.copy(targets=AlertTargets(nodes=setOf(nodeId))))
+        idle()
+        tick()
+        assertTrue(posted.isEmpty())
+        online=true
+        tick()
+        assertEquals(1,posted.size)
+        check(preferences.edit().putString("targets","invalid-fixture").commit())
+        val before=calls.get()
+        restart()
+        tick()
+        erased()
+        assertEquals(before,calls.get())
+        assertFalse(manager.settings.enabled)
+        assertEquals(Fault.STORAGE,manager.fault)
+    }
+
+    @Test fun coldStartDisableBeforeRestoreDropsBothTargetedTopicGroups()=exercise {
+        val other=UUID(0,7).toString()
+        val targets=AlertTargets(nodes=setOf(other),users=setOf("42"))
+        val selected=options.copy(topics=setOf(AlertTopic.NODES,AlertTopic.TRAFFIC,AlertTopic.PANEL),targets=targets)
+        manager.attach(account)
+        manager.configure(account,selected.copy(enabled=false))
+        manager.enable(account,secondary,true)
+        idle()
+        assertNotNull(preferences.getString("targets",null))
+        restart()
+        assertTrue(manager.loadingTargets)
+        assertEquals(AlertTargets(),manager.settings.targets)
+        manager.disable()
+        assertEquals(AlertTargets(),manager.settings.targets)
+        assertEquals(setOf(AlertTopic.PANEL),manager.settings.topics)
+        assertFalse(manager.loadingTargets)
+        erased()
+        assertFalse(AlertTopic.NODES in manager.settings.topics)
+        assertFalse(AlertTopic.TRAFFIC in manager.settings.topics)
+    }
+
+    @Test fun restoredKnownFiltersAreStillHonoredWhenDisabling()=exercise {
+        val other=UUID(0,7).toString()
+        val selected=options.copy(
+            topics=setOf(AlertTopic.NODES,AlertTopic.TRAFFIC,AlertTopic.PANEL),
+            targets=AlertTargets(nodes=setOf(other))
+        )
+        manager.attach(account)
+        manager.configure(account,selected.copy(enabled=false))
+        manager.enable(account,secondary,true)
+        idle()
+        restart()
+        idle()
+        assertFalse(manager.loadingTargets)
+        assertEquals(selected,manager.settings)
+        manager.disable()
+        assertEquals(AlertTargets(),manager.settings.targets)
+        assertEquals(setOf(AlertTopic.TRAFFIC,AlertTopic.PANEL),manager.settings.topics)
+        erased()
+    }
+
+    @Test fun twentyByteNodeTrafficMarkMigratesAndStoresResetDay()=exercise {
+        withContext(Dispatchers.IO) {
+            val file=File(context.noBackupFilesDir,"legacy-node.db")
+            val keys=ByteArray(AlertSecrets.KEY_BYTES) { it.toByte() }
+            val node="00000000-0000-4000-8000-000000000002"
+            val hash=MessageDigest.getInstance("SHA-256")
+            hash.update(keys,0,32)
+            val key=Base64.getEncoder().encodeToString(hash.digest("node_traffic/$node".encodeToByteArray()))
+            val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE,SecretKeySpec(keys,32,32,"AES"))
+            cipher.updateAAD(key.encodeToByteArray())
+            val mark=cipher.iv+cipher.doFinal(ByteBuffer.allocate(20).putInt(80)
+                .putLong(LocalDate.of(2028,3,1).toEpochDay()).putLong(90).array())
+            SQLiteDatabase.openOrCreateDatabase(file,null).use { db ->
+                db.execSQL("CREATE TABLE progress(owner TEXT, start INTEGER, users INTEGER, nodes INTEGER)")
+                db.execSQL("CREATE TABLE marks(id TEXT PRIMARY KEY, topic TEXT, mark BLOB, scan INTEGER)")
+                db.execSQL("INSERT INTO progress VALUES('fixture',0,1,1)")
+                db.execSQL("INSERT INTO marks VALUES(?, 'node_traffic', ?, 1)",arrayOf<Any>(key,mark))
+            }
+            val at=Instant.parse("2028-03-05T10:00:00Z").toEpochMilli()
+            val row=buildJsonObject {
+                put("uuid",node);put("name","Fixture");put("isConnected",true);put("isDisabled",false)
+                put("isConnecting",false);put("usersOnline",1);put("xrayUptime",1200)
+                put("isTrafficTrackingActive",true);put("trafficUsedBytes",90);put("trafficLimitBytes",100)
+                put("trafficResetDay",20);put("lastStatusChange","2028-01-01T00:00:00Z")
+            }
+            val settings=AlertSettings(enabled=true,topics=setOf(AlertTopic.NODE_TRAFFIC))
+            val sample=row.nodeSamples(settings,Instant.ofEpochMilli(at)).single()
+            NotificationHistory(file,"fixture",keys).use { history ->
+                assertTrue(history.record(AlertPoll(listOf(sample),0,true,null),now=at) {}.isEmpty())
+                // The next scan reads the extended mark and must not re-arm.
+                assertTrue(history.record(AlertPoll(listOf(sample),0,true,null),now=at+1) {}.isEmpty())
+            }
+            SQLiteDatabase.openDatabase(file.path,null,SQLiteDatabase.OPEN_READWRITE).use { db ->
+                val blob=db.rawQuery("SELECT mark FROM marks WHERE topic='node_traffic'",null).use {
+                    check(it.moveToFirst());it.getBlob(0)
+                }
+                val decrypt=Cipher.getInstance("AES/GCM/NoPadding")
+                decrypt.init(Cipher.DECRYPT_MODE,SecretKeySpec(keys,32,32,"AES"),GCMParameterSpec(128,blob,0,12))
+                decrypt.updateAAD(key.encodeToByteArray())
+                val stored=ByteBuffer.wrap(decrypt.doFinal(blob,12,blob.size-12))
+                assertEquals(24,stored.remaining())
+                assertEquals(80,stored.int)
+                assertEquals(LocalDate.of(2028,2,1).toEpochDay(),stored.long)
+                assertEquals(90L,stored.long)
+                assertEquals(20,stored.int)
+            }
+            assertTrue(SQLiteDatabase.deleteDatabase(file))
+        }
+    }
+
+    @Test fun legacyPreferencesPreserveOnlyTheChosenTopicsAndExistingBaseline()=exercise {
+        enable(setOf(AlertTopic.NODES,AlertTopic.TRAFFIC))
+        check(preferences.edit().remove("consent").remove("nodePercentages").remove("billingDays").remove("onlineLimit")
+            .remove("targets").remove("failures").remove("denied").remove("oversized").remove("unverified").commit())
+        restart()
+        assertEquals(options.copy(topics=setOf(AlertTopic.NODES,AlertTopic.TRAFFIC)),manager.settings)
+        online=false
+        tick()
+        assertEquals(setOf(AlertTopic.NODES,AlertTopic.TRAFFIC),posted.map { it.first.topic }.toSet())
+        assertEquals(4,calls.get())
+        manager.attach(account)
+        val next=manager.settings.copy(topics=manager.settings.topics+AlertTopic.BILLING)
+        assertEquals(setOf(AlertSource.BILLING),manager.additionalReads(next))
+        manager.configure(account,next)
+        assertFalse(AlertTopic.BILLING in manager.settings.topics)
+        manager.configure(account,next,confirmReads=true)
+        assertTrue(AlertTopic.BILLING in manager.settings.topics)
+        assertTrue(manager.additionalReads(next).isEmpty())
+    }
+
+    @Test fun aTwelveByteMarkAndCursorFromTheOriginalDatabaseAreMigratedInPlace()=exercise {
+        withContext(Dispatchers.IO) {
+            val file=File(context.noBackupFilesDir,"legacy.db")
+            val keys=ByteArray(AlertSecrets.KEY_BYTES) { it.toByte() }
+            val hash=MessageDigest.getInstance("SHA-256")
+            hash.update(keys,0,32)
+            val key=Base64.getEncoder().encodeToString(hash.digest("node_status/$nodeId".encodeToByteArray()))
+            val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE,SecretKeySpec(keys,32,32,"AES"))
+            cipher.updateAAD(key.encodeToByteArray())
+            val mark=cipher.iv+cipher.doFinal(ByteBuffer.allocate(12).putInt(0).putLong(0).array())
+            SQLiteDatabase.openOrCreateDatabase(file,null).use { db ->
+                db.execSQL("CREATE TABLE progress(owner TEXT, start INTEGER, users INTEGER, nodes INTEGER)")
+                db.execSQL("CREATE TABLE marks(id TEXT PRIMARY KEY, topic TEXT, mark BLOB, scan INTEGER)")
+                db.execSQL("INSERT INTO progress VALUES('fixture',300,1,2)")
+                db.execSQL("INSERT INTO marks VALUES(?, 'node_status', ?, 1)",arrayOf<Any>(key,mark))
+            }
+            NotificationHistory(file,"fixture",keys).use { history ->
+                assertEquals(300,history.offset())
+                val down=AlertSample(AlertTopic.NODES,nodeId,AlertMark(1))
+                val event=history.record(AlertPoll(listOf(down),300,false,null)) {}.single()
+                assertEquals(mapOf(1 to 1),event.counts)
+                assertTrue(history.recent(time).isEmpty())
+            }
+            assertTrue(SQLiteDatabase.deleteDatabase(file))
+        }
+    }
+
+    @Test fun historyContainsOnlySuccessfulDeliveriesAndClearingNeverRearmsTheRules()=exercise {
+        enable()
+        online=false
+        publish={false}
+        tick()
+        assertTrue(checkNotNull(manager.history(account)).isEmpty())
+        publish={true}
+        tick()
+        val expected=listOf(DeliveredAlert(time,AlertTopic.NODES,mapOf(1 to 1)))
+        assertEquals(expected,manager.history(account))
+        tick()
+        restart()
+        assertNull(manager.history(account))
+        manager.attach(account)
+        assertEquals(expected,manager.history(account))
+        interactive=false
+        assertNull(manager.history(account,clear=true))
+        interactive=true
+        assertEquals(expected,manager.history(account))
+        assertTrue(checkNotNull(manager.history(account,clear=true)).isEmpty())
+        tick()
+        assertEquals(1,posted.size)
+        assertTrue(checkNotNull(manager.history(account)).isEmpty())
+        online=true
+        tick()
+        assertEquals(listOf(DeliveredAlert(time,AlertTopic.NODES,mapOf(0 to 1))),manager.history(account))
+        manager.disable()
+        assertNull(manager.history(account))
+        erased()
+    }
+
+    @Test fun fullDeviceSnapshotsAndDeliveryReceiptsAreTransactionalBoundedAndPrivate()=exercise {
+        withContext(Dispatchers.IO) {
+            val file=File(context.noBackupFilesDir,"history.db")
+            val keys=ByteArray(AlertSecrets.KEY_BYTES) { it.toByte() }
+            val secretDevice="synthetic-device-code"
+            val pages=DevicePages(AlertTargets())
+            pages.append(buildJsonObject {
+                put("total",1)
+                put("devices",buildJsonArray { add(buildJsonObject {
+                    put("userId",9007199254740991L);put("hwid",secretDevice)
+                    put("createdAt","2026-11-01T10:00:00Z");put("updatedAt","2026-12-01T09:00:00Z")
+                }) })
+            })
+            val full=pages.snapshot()
+            val one=AlertPoll(emptyList(),0,true,null,devices=full)
+            val empty=one.copy(devices=AlertDevices(emptyMap()))
+            val partial=one.copy(devices=null,usersComplete=false,fault=Fault.TIMEOUT)
+            NotificationHistory(file,"one",keys).use { history ->
+                assertTrue(history.record(one,now=time) {}.isEmpty())
+                repeat(3) { assertTrue(history.record(partial,now=time) {}.isEmpty()) }
+                assertTrue(history.record(one,now=time) {}.isEmpty())
+                assertTrue(history.record(empty,now=time) {}.isEmpty())
+                assertThrows(CancellationException::class.java) {
+                    history.record(one,now=time) { throw CancellationException() }
+                }
+                val event=history.record(one,now=time) {}.single()
+                assertEquals(AlertTopic.NEW_DEVICE,event.topic)
+                assertEquals("9007199254740991",event.singleId)
+                assertTrue(history.recent(time).isEmpty())
+                val posted=mapOf(event.topic to event.action)
+                repeat(2) { assertTrue(history.record(one,posted,time) {}.isEmpty()) }
+                assertEquals(listOf(DeliveredAlert(time,event.topic,mapOf(1 to 1))),history.recent(time))
+                history.forget(setOf(AlertTopic.NEW_DEVICE))
+                assertTrue(history.record(one,now=time) {}.isEmpty())
+                assertEquals(1,history.recent(time+ALERT_RETENTION_MS-1).size)
+                assertTrue(history.recent(time+ALERT_RETENTION_MS).isEmpty())
+                var receipts=emptyMap<AlertTopic,String>()
+                for(i in 0..ALERT_HISTORY_LIMIT+2) {
+                    val sample=AlertSample(AlertTopic.NODES,nodeId,AlertMark(i%2))
+                    val next=one.copy(samples=listOf(sample),devices=null)
+                    receipts=history.record(next,receipts,time+i) {}.associate { it.topic to it.action }
+                }
+                val entries=history.recent(time+ALERT_HISTORY_LIMIT+2)
+                assertEquals(ALERT_HISTORY_LIMIT,entries.size)
+                assertTrue(entries.zipWithNext().all { it.first.at>it.second.at })
+            }
+            val stored=file.readBytes().decodeToString()
+            for(value in listOf(secretDevice,"9007199254740991",nodeId,full.owners.keys.single()))
+                assertFalse(stored.contains(value))
+            NotificationHistory(file,"two",keys).use { history ->
+                assertTrue(history.recent(time).isEmpty())
+                assertTrue(history.record(one,now=time) {}.isEmpty())
+            }
+            assertTrue(SQLiteDatabase.deleteDatabase(file))
+        }
+    }
+
+    @Test fun historyKeepsRecordsFromBeforeAClockRollback()=exercise {
+        withContext(Dispatchers.IO) {
+            val file=File(context.noBackupFilesDir,"rollback.db")
+            val keys=ByteArray(AlertSecrets.KEY_BYTES) { it.toByte() }
+            val baseline=AlertPoll(listOf(AlertSample(AlertTopic.NODES,nodeId,AlertMark(0))),0,true,null)
+            val event=AlertPoll(listOf(AlertSample(AlertTopic.NODES,nodeId,AlertMark(1))),0,true,null)
+            val batch=NotificationHistory(file,"rollback",keys).use { history ->
+                assertTrue(history.record(baseline,now=time) {}.isEmpty())
+                history.record(event,now=time) {}.single()
+            }
+            assertTrue(NotificationHistory.acknowledge(file,"rollback",batch,keys,time))
+            NotificationHistory(file,"rollback",keys).use { history ->
+                val entry=listOf(DeliveredAlert(time,AlertTopic.NODES,mapOf(1 to 1)))
+                assertEquals(entry,history.recent(time))
+                assertEquals(entry,history.recent(time-60_000L))
+                assertEquals(entry,history.recent(time))
+            }
+            assertTrue(SQLiteDatabase.deleteDatabase(file))
+        }
+    }
+
+    @Test fun savedReceiptIsArchivedOnceBeforeForgetAndClearedHistoryStaysCleared()=exercise {
+        withContext(Dispatchers.IO) {
+            val file=File(context.noBackupFilesDir,"receipts.db")
+            val keys=ByteArray(AlertSecrets.KEY_BYTES) { it.toByte() }
+            fun node(level:Int)=AlertPoll(listOf(AlertSample(AlertTopic.NODES,nodeId,AlertMark(level))),0,true,null)
+            NotificationHistory(file,"receipts",keys).use { history ->
+                history.record(node(0),now=time) {}
+                val batch=history.record(node(1),now=time) {}.single()
+                val posted=mapOf(AlertTopic.NODES to batch.action)
+                // A failed SQL acknowledgement leaves pending; reset or a
+                // partial 403 then forgets that state before record() runs.
+                history.forget(setOf(AlertTopic.NODES),posted,time)
+                history.forget(setOf(AlertTopic.NODES),posted,time)
+                assertTrue(history.record(node(1),posted,time) {}.isEmpty())
+                assertEquals(listOf(DeliveredAlert(time,AlertTopic.NODES,mapOf(1 to 1))),history.recent(time))
+                // Undelivered pending is discarded, never archived.
+                history.record(node(0),now=time) {}
+                val unsent=history.record(node(1),now=time) {}.single()
+                history.forget(setOf(AlertTopic.NODES),emptyMap(),time)
+                assertTrue(history.record(node(1),mapOf(AlertTopic.NODES to unsent.action),time) {}.isEmpty())
+                assertEquals(1,history.recent(time).size)
+                // Explicitly cleared history is not restored by a stale receipt.
+                val usage=AlertPoll(listOf(AlertSample(AlertTopic.TRAFFIC,"42",AlertMark(0))),0,false,null)
+                val reached=AlertPoll(listOf(AlertSample(AlertTopic.TRAFFIC,"42",AlertMark(80))),0,false,null)
+                history.record(usage,now=time) {}
+                val traffic=history.record(reached,now=time) {}.single()
+                val receipt=mapOf(AlertTopic.TRAFFIC to traffic.action)
+                history.clearDelivered(receipt)
+                history.forget(setOf(AlertTopic.TRAFFIC),receipt,time)
+                assertTrue(history.record(reached,receipt,time) {}.isEmpty())
+                assertTrue(history.recent(time).isEmpty())
+            }
+            assertTrue(SQLiteDatabase.deleteDatabase(file))
+        }
+    }
+
+    @Test fun resetSettingsAfterFailedAcknowledgementArchivesDeliveredNotificationOnce()=exercise {
+        online=false
+        enable(setOf(AlertTopic.NODES,AlertTopic.EXPIRY))
+        assertTrue(posted.isEmpty())
+        online=true
+        publish={false}
+        tick()
+        val batch=attempts.single()
+        assertEquals(AlertTopic.NODES,batch.topic)
+        assertEquals(mapOf(0 to 1),batch.counts)
+        assertEquals(1,pending())
+        // notify() succeeded and the receipt was saved, but SQL acknowledgement failed.
+        publish={true}
+        check(post(batch,options.days,false))
+        check(preferences.edit().putString(batch.topic.channel,batch.action).commit())
+        assertEquals(1,pending())
+        posted.clear()
+        restart()
+        manager.attach(account)
+        // A settings reset dismisses NODES before the next scan reconciles history.
+        manager.configure(account,manager.settings.copy(topics=setOf(AlertTopic.EXPIRY)))
+        assertFalse(AlertTopic.NODES in manager.settings.topics)
+        assertEquals(batch.action,preferences.getString("dismissed."+AlertTopic.NODES.channel,null))
+        tick()
+        assertEquals(0,pending())
+        val delivered=checkNotNull(manager.history(account))
+        assertEquals(1,delivered.size)
+        assertEquals(AlertTopic.NODES,delivered.single().topic)
+        assertEquals(mapOf(0 to 1),delivered.single().counts)
+        tick()
+        assertEquals(0,pending())
+        assertEquals(delivered,manager.history(account))
+        // A later delivery uses a fresh receipt and does not replace this record.
+        manager.configure(account,manager.settings.copy(topics=manager.settings.topics+AlertTopic.NODES))
+        tick()
+        online=false
+        publish={true}
+        tick()
+        val fresh=posted.single()
+        assertEquals(AlertTopic.NODES,fresh.first.topic)
+        assertNotEquals(batch.action,fresh.second)
+        assertEquals(2,checkNotNull(manager.history(account)).size)
     }
 
     @Test fun deniedRevokedAndDisabledNeverPollOrAutoEnable()=exercise {
@@ -675,8 +1237,8 @@ class NotificationLifecycleTest {
             val threshold=first.getValue(traffic)
             assertEquals(nodeId,outage.singleId)
             assertEquals("42",threshold.singleId)
-            assertTrue(NotificationHistory.acknowledge(file,"first",threshold))
-            assertFalse(NotificationHistory.acknowledge(file,"first",threshold))
+            assertTrue(NotificationHistory.acknowledge(file,"first",threshold,keys))
+            assertFalse(NotificationHistory.acknowledge(file,"first",threshold,keys))
             val retry=record(partial.copy(samples=emptyList())).values.single()
             assertEquals(outage.action,retry.action)
             assertEquals(mapOf(1 to 1),retry.counts)
@@ -685,14 +1247,14 @@ class NotificationLifecycleTest {
             assertNotEquals(outage.action,merged.action)
             assertEquals(mapOf(1 to 1,0 to 1),merged.counts)
             assertNull(merged.singleId)
-            assertFalse(NotificationHistory.acknowledge(file,"first",outage))
-            assertFalse(NotificationHistory.acknowledge(file,"other",merged))
+            assertFalse(NotificationHistory.acknowledge(file,"first",outage,keys))
+            assertFalse(NotificationHistory.acknowledge(file,"other",merged,keys))
             assertEquals(merged.action,record(partial.copy(samples=emptyList())).values.single().action)
             assertTrue(record(baseline,"second").isEmpty())
-            assertFalse(NotificationHistory.acknowledge(file,"first",merged))
+            assertFalse(NotificationHistory.acknowledge(file,"first",merged,keys))
             assertEquals(2,record(partial,"second").size)
             assertTrue(SQLiteDatabase.deleteDatabase(file))
-            assertFalse(NotificationHistory.acknowledge(file,"second",outage))
+            assertFalse(NotificationHistory.acknowledge(file,"second",outage,keys))
             assertFalse(file.exists())
         }
     }

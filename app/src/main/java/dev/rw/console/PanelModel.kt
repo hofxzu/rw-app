@@ -120,16 +120,18 @@ class PanelModel internal constructor(
         notificationTap=null
         val target=notifications.consume(alertAccount,action) ?: return
         val id=target.id
-        if(target.topic==AlertTopic.NODES) {
+        if(target.topic==AlertTopic.BILLING) {
+            go(Screen.INFRA_BILLING)
+        } else if(target.topic.forNode) {
             nodeTerm=""
             nodeTag=null
             nodeStatus=""
             go(if(id==null)Screen.NODES else Screen.NODE,id.orEmpty())
-        } else {
+        } else if(target.topic.forUser) {
             filter=UserFilter()
             page=null
             go(if(id==null)Screen.USERS else Screen.USER,id.orEmpty())
-        }
+        } else go(Screen.NOTIFICATIONS)
     }
 
     override fun onCleared() {

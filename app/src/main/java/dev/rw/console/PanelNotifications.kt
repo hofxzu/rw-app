@@ -45,6 +45,10 @@ internal class PanelNotifications(
     private val taps=mutableMapOf<AlertTopic,Pair<String,String?>>()
     private var running:Job?=null
     private var resetTopics=emptySet<AlertTopic>()
+    private var targetLoad:Job?=null
+    private var encryptedTargets:String?=null
+    private var targetsPending=false
+    private var approved=emptySet<AlertSource>()
 
     var settings by mutableStateOf(AlertSettings())
         private set
@@ -64,29 +68,77 @@ internal class PanelNotifications(
         private set
     var scheduleFailed by mutableStateOf(false)
         private set
+    var loadingTargets by mutableStateOf(false)
+        private set
+    var denied by mutableStateOf(emptySet<AlertSource>())
+        private set
+    var incomplete by mutableStateOf(emptySet<AlertSource>())
+        private set
+    var oversized by mutableStateOf(false)
+        private set
+    var unverifiedNetwork by mutableStateOf(false)
+        private set
+    private var failures by mutableIntStateOf(0)
+    var historyVersion by mutableIntStateOf(0)
+        private set
 
     init {
         granted=system.allowed()
         if(prefs.contains("owner")) {
             try {
-                binding=AlertBinding(prefs.getString("owner",null)!!,prefs.getString("stamp",null)!!)
+                val id=AlertBinding(prefs.getString("owner",null)!!,prefs.getString("stamp",null)!!)
+                binding=id
                 if(prefs.contains("stopped")) {
                     fault=Fault.valueOf(prefs.getString("stopped",null)!!)
-                    cancelSystem()
+                    if(granted)prefs.getString(AlertTopic.ACCESS.channel,null)?.takeIf(uuidPattern::matches)?.let {
+                        taps[AlertTopic.ACCESS]=it to null
+                    }
+                    cancelSystem(keepNotice=taps.isNotEmpty())
                     erase()
                 } else if(!granted || !prefs.getBoolean("readOnly",false)) {
                     stop()
                 } else {
-                    settings=AlertSettings(true,
-                        prefs.getStringSet("topics",null)!!.mapTo(mutableSetOf(),AlertTopic::valueOf),
-                        prefs.getInt("minutes",0),prefs.getInt("days",0),
-                        prefs.getStringSet("percentages",null)!!.mapTo(mutableSetOf()) { it.toInt() })
+                    // Version 1.2.0 stored only the three original topic names.
+                    val consent=prefs.getStringSet("consent",null)
+                    val chosen=prefs.getStringSet("topics",null)!!.mapTo(mutableSetOf(),AlertTopic::valueOf)
+                    settings=AlertSettings(
+                        enabled=true,
+                        topics=if(consent==null)chosen.intersect(legacyTopics) else chosen,
+                        minutes=prefs.getInt("minutes",0),days=prefs.getInt("days",0),
+                        percentages=prefs.getStringSet("percentages",null)!!.mapTo(mutableSetOf()) { it.toInt() },
+                        nodePercentages=prefs.getStringSet("nodePercentages",setOf("80"))!!.mapTo(mutableSetOf()) { it.toInt() },
+                        onlineLimit=prefs.getInt("onlineLimit",100),billingDays=prefs.getInt("billingDays",3))
+                    approved=consent?.mapTo(mutableSetOf(),AlertSource::valueOf) ?: settings.sources
+                    require(approved.containsAll(settings.sources))
+                    denied=prefs.getStringSet("denied",emptySet())!!.mapTo(mutableSetOf(),AlertSource::valueOf)
+                    incomplete=prefs.getStringSet("incomplete",emptySet())!!.mapTo(mutableSetOf(),AlertSource::valueOf)
+                    oversized=prefs.getBoolean("oversized",false)
+                    unverifiedNetwork=prefs.getBoolean("unverified",false)
+                    failures=prefs.getInt("failures",0).coerceIn(0,3)
                     lastAttempt=prefs.getLong("attempt",0)
                     fault=prefs.getString("fault",null)?.let(Fault::valueOf)
                     more=prefs.getBoolean("more",false)
                     resetTopics=prefs.getStringSet("reset",emptySet())!!.mapTo(mutableSetOf(),AlertTopic::valueOf)
                     for(topic in settings.topics) {
                         prefs.getString(topic.channel,null)?.let { taps[topic]=it to null }
+                    }
+                    encryptedTargets=prefs.getString("targets",null)
+                    encryptedTargets?.let { encoded ->
+                        loadingTargets=true
+                        targetsPending=true
+                        targetLoad=scope.launch {
+                            try {
+                                val targets=withContext(alertDisk) { vault.openTargets(id,encoded) }
+                                if(binding===id)settings=settings.copy(targets=targets)
+                            } catch(e:CancellationException) { throw e }
+                            catch(_:Exception) { if(binding===id)stop(Fault.STORAGE) }
+                            finally {
+                                if(binding===id) {
+                                    loadingTargets=false
+                                    targetsPending=false
+                                }
+                            }
+                        }
                     }
                 }
             } catch(_:RuntimeException) {
@@ -101,12 +153,22 @@ internal class PanelNotifications(
     private fun save(afterScan:Boolean=false):Boolean {
         val id=binding ?: return false
         val edit=prefs.edit()
-        for(topic in AlertTopic.entries)if(afterScan || topic in resetTopics)edit.remove(topic.dismissedReceipt)
+        // A dismissed receipt is proof of a notification that may not yet be
+        // archived in SQL. Clear it only after a scan reconciles the history.
+        for(topic in AlertTopic.entries)if(afterScan)edit.remove(topic.dismissedReceipt)
         return edit.remove("stopped").remove("cleanup").putBoolean("readOnly",true)
             .putString("owner",id.owner).putString("stamp",id.stamp)
             .putStringSet("topics",settings.topics.mapTo(mutableSetOf()) { it.name })
+            .putStringSet("consent",approved.mapTo(mutableSetOf()) { it.name })
             .putInt("minutes",settings.minutes).putInt("days",settings.days)
             .putStringSet("percentages",settings.percentages.mapTo(mutableSetOf()) { it.toString() })
+            .putStringSet("nodePercentages",settings.nodePercentages.mapTo(mutableSetOf()) { it.toString() })
+            .putInt("onlineLimit",settings.onlineLimit).putInt("billingDays",settings.billingDays)
+            .putString("targets",encryptedTargets)
+            .putStringSet("denied",denied.mapTo(mutableSetOf()) { it.name })
+            .putStringSet("incomplete",incomplete.mapTo(mutableSetOf()) { it.name })
+            .putBoolean("oversized",oversized).putBoolean("unverified",unverifiedNetwork)
+            .putInt("failures",failures)
             .putStringSet("reset",resetTopics.mapTo(mutableSetOf()) { it.name })
             .putLong("attempt",lastAttempt).putBoolean("more",more).putString("fault",fault?.name)
             .commit()
@@ -142,15 +204,22 @@ internal class PanelNotifications(
     }
 
     // The process may die right after the stop marker was committed.
-    private fun cancelSystem() {
+    private fun cancelSystem(keepNotice:Boolean=false) {
         runCatching { system.stop() }
-        AlertTopic.entries.forEach { runCatching { system.dismiss(it) } }
+        for(topic in AlertTopic.entries)if(!keepNotice || topic!=AlertTopic.ACCESS)runCatching { system.dismiss(topic) }
     }
 
     // Revoke the generation before another request, disk write or post can run.
     // Keep only an account-bound error for a rejected key, never its credentials.
-    private fun stop(reason:Fault?=null,keepChoices:Boolean=false) {
+    private fun stop(reason:Fault?=null,keepChoices:Boolean=false,keepDraft:Boolean=false) {
         cancelCheck()
+        val pendingTargets=targetsPending
+        targetLoad?.cancel()
+        targetLoad=null
+        loadingTargets=false
+        targetsPending=false
+        encryptedTargets=null
+        approved=emptySet()
         val previous=binding
         binding=previous?.takeIf { reason!=null }
         val edit=prefs.edit().clear()
@@ -164,8 +233,25 @@ internal class PanelNotifications(
         scheduleFailed=false
         blocked=emptySet()
         more=false
+        denied=emptySet()
+        incomplete=emptySet()
+        oversized=false
+        unverifiedNetwork=false
+        failures=0
+        historyVersion++
         resetTopics=emptySet()
-        settings=if(keepChoices)settings.copy(enabled=false) else AlertSettings()
+        settings=when {
+            !keepChoices -> AlertSettings()
+            keepDraft && uiSession!=null -> settings.copy(enabled=false)
+            // Erasing a filter must never silently turn a targeted opt-in
+            // into a subscription to events for the entire panel. If the
+            // stored filters were not restored yet, drop both groups.
+            else -> settings.copy(enabled=false,targets=AlertTargets(),topics=settings.topics.filterNot {
+                if(pendingTargets) it.forNode || it.forUser
+                else it.forNode && settings.targets.nodes.isNotEmpty() ||
+                    it.forUser && settings.targets.users.isNotEmpty()
+            }.toSet())
+        }
         erase()
     }
 
@@ -195,9 +281,9 @@ internal class PanelNotifications(
         if(forget || provisioning)stop()
         else {
             taps.replaceAll { _,tap -> tap.first to null }
-            if(binding==null) {
+            if(!settings.enabled) {
                 settings=AlertSettings()
-                fault=null
+                if(binding==null)fault=null
             }
         }
     }
@@ -220,18 +306,22 @@ internal class PanelNotifications(
             return
         }
         blocked=settings.topics-topics
-        if(topics.isEmpty())return
+        if(topics.isEmpty() || settings.scanSources(topics,settings.sources,emptySet()).isEmpty())return
+        if(taps.containsKey(AlertTopic.ACCESS))dismiss(AlertTopic.ACCESS)
         val owner=UUID.randomUUID().toString()
         val id=AlertBinding(owner,signedIn.stamp(owner))
         binding=id
+        approved=settings.sources
         provisioning=true
         fault=null
         // Verify the exact selected GETs and use the replies as the silent baseline.
         scan(id,settings.copy(enabled=true,topics=topics),credential)
     }
 
-    fun configure(signedIn:AlertAccount,next:AlertSettings) {
-        if(!owns(signedIn) || provisioning || !system.unlocked())return
+    fun additionalReads(next:AlertSettings)=if(settings.enabled)next.sources-approved else emptySet()
+
+    fun configure(signedIn:AlertAccount,next:AlertSettings,confirmReads:Boolean=false) {
+        if(!owns(signedIn) || provisioning || loadingTargets || !system.unlocked())return
         if(!next.enabled || !permission()) {
             if(settings.enabled)disable()
             settings=next.copy(enabled=false)
@@ -239,19 +329,48 @@ internal class PanelNotifications(
         }
         // Only enable() can establish a new generation.
         if(!settings.enabled || next==settings)return
-        val old=settings
-        settings=next
-        val reset=buildSet {
-            addAll(old.topics-next.topics)
-            if(next.days!=old.days)add(AlertTopic.EXPIRY)
-            if(next.percentages!=old.percentages)add(AlertTopic.TRAFFIC)
+        val extra=additionalReads(next)
+        if(extra.isNotEmpty() && !confirmReads)return
+        approved=approved+extra
+        if(next.targets!=settings.targets && next.targets!=AlertTargets()) {
+            val id=binding ?: return
+            cancelCheck()
+            loadingTargets=true
+            targetLoad=scope.launch {
+                try {
+                    val encoded=withContext(alertDisk) { vault.sealTargets(id,next.targets) }
+                    if(binding===id && owns(signedIn) && system.unlocked()) {
+                        encryptedTargets=encoded
+                        applySettings(next)
+                    }
+                } catch(e:CancellationException) { throw e }
+                catch(_:Exception) { if(binding===id)stop(Fault.STORAGE) }
+                finally { if(binding===id)loadingTargets=false }
+            }
+            return
         }
+        if(next.targets==AlertTargets())encryptedTargets=null
+        applySettings(next)
+    }
+
+    private fun applySettings(next:AlertSettings) {
+        val reset=next.resetSince(settings)
+        settings=next
+        updateDenied(denied.intersect(next.sources))
+        incomplete=incomplete.intersect(next.sources)
+        if(AlertSource.DEVICES !in next.sources)oversized=false
+        if(AlertSource.USERS !in next.sources)more=false
         if(reset.isNotEmpty()) {
             cancelCheck()
             reset.forEach(::dismiss)
             resetTopics=resetTopics+reset
         }
         if(!save())stop(Fault.STORAGE) else refresh()
+    }
+
+    private fun updateDenied(next:Set<AlertSource>) {
+        if(denied.isNotEmpty() && next.isEmpty())dismiss(AlertTopic.ACCESS)
+        denied=next
     }
 
     fun refresh() {
@@ -264,9 +383,14 @@ internal class PanelNotifications(
             system.channels(russian)
             val previous=blocked
             blocked=settings.topics-system.available(settings.topics)
-            if((blocked-previous).isNotEmpty())cancelCheck()
+            if((blocked-previous).isNotEmpty()) {
+                cancelCheck()
+                resetTopics=resetTopics+blocked
+                if(!save())return stop(Fault.STORAGE)
+            }
             blocked.forEach(::dismiss)
-            if(blocked.size==settings.topics.size) {
+            val active=settings.scanSources(settings.topics-blocked,approved,denied)
+            if(active.isEmpty()) {
                 cancelCheck()
                 system.stop()
                 return
@@ -279,6 +403,15 @@ internal class PanelNotifications(
         if(uiSession!=null)check()
     }
 
+    fun waitMillis(scheduled:Boolean=false,manual:Boolean=false):Long {
+        if(failures>=2)return settings.minutes*60_000L*(1L shl (failures-1))
+        return when {
+            manual && fault!=Fault.RATE_LIMIT -> 60_000L
+            scheduled && fault!=Fault.RATE_LIMIT -> (settings.minutes-alertFlexMinutes(settings.minutes))*60_000L
+            else -> settings.minutes*60_000L
+        }
+    }
+
     fun check(scheduled:Boolean=false,manual:Boolean=false):Job? {
         if(!system.ready() || running!=null)return null
         if(!settings.enabled || !permission()) {
@@ -286,22 +419,19 @@ internal class PanelNotifications(
             return null
         }
         val id=binding ?: return null
-        val wait=when {
-            manual && fault!=Fault.RATE_LIMIT -> 60_000L
-            scheduled && fault!=Fault.RATE_LIMIT -> (settings.minutes-alertFlexMinutes(settings.minutes))*60_000L
-            else -> settings.minutes*60_000L
-        }
+        val wait=waitMillis(scheduled,manual)
         if(system.now()-lastAttempt in 0L until wait)return null
         val options=try { settings.copy(topics=system.available(settings.topics)) }
         catch(_:RuntimeException) {
             scheduleFailed=true
             return null
         }
-        if(options.topics.isEmpty()) {
+        val paused=if(manual)emptySet() else denied
+        if(settings.scanSources(options.topics,approved,paused).isEmpty()) {
             if(scheduled)runCatching { system.stop() }
             return null
         }
-        return scan(id,options)
+        return scan(id,options,paused=paused)
     }
 
     private fun verify(id:AlertBinding) {
@@ -314,9 +444,18 @@ internal class PanelNotifications(
 
     private fun failed(problem:Fault) {
         when {
-            problem.stopsMonitoring || problem==Fault.STORAGE -> stop(problem,keepChoices=true)
+            problem.stopsMonitoring -> {
+                val notify=settings.enabled && AlertTopic.ACCESS in settings.topics && !provisioning
+                // Persist revocation before posting. No retries with a rejected
+                // key, even if the process dies between these operations.
+                stop(problem,keepChoices=true,keepDraft=provisioning)
+                if(notify && fault==problem && system.allowed())postAccessFailure(problem)
+            }
+            problem==Fault.STORAGE -> stop(problem,keepChoices=true)
             provisioning -> {
-                disable()
+                val local=unverifiedNetwork
+                stop(keepChoices=true,keepDraft=true)
+                unverifiedNetwork=local
                 fault=problem
             }
             else -> {
@@ -326,17 +465,59 @@ internal class PanelNotifications(
         }
     }
 
-    private suspend fun deliver(id:AlertBinding,options:AlertSettings,messages:List<AlertBatch>) {
+    private fun postAccessFailure(problem:Fault) {
+        val id=binding ?: return
+        val topic=AlertTopic.ACCESS
+        val level=when(problem) {
+            Fault.UNAUTHORIZED -> 401
+            Fault.SESSION_EXPIRED -> 2
+            else -> 403
+        }
+        val batch=AlertBatch(topic,mapOf(level to 1),null)
+        val sent=runCatching {
+            topic in system.available(setOf(topic)) && system.post(batch,settings.days,russian)
+        }.getOrDefault(false)
+        if(sent && binding===id && !settings.enabled && prefs.edit().putString(topic.channel,batch.action).commit())
+            taps[topic]=batch.action to null
+    }
+
+    private fun postedActions()=AlertTopic.entries.associateWith { topic ->
+        taps[topic]?.first ?: prefs.getString(topic.dismissedReceipt,null)
+    }
+
+    // Called only by the authenticated settings screen, never via a tap
+    // before unlock. Discard a result if its UI session has changed.
+    suspend fun history(signedIn:AlertAccount,clear:Boolean=false):List<DeliveredAlert>? {
+        val id=binding ?: return null
+        fun active()=owns(signedIn) && binding===id && settings.enabled && system.unlocked()
+        if(!active() || !permission())return null
+        val posted=postedActions()
+        val now=system.now()
+        return try {
+            val entries=withContext(alertDisk) {
+                vault.load(id).use { secrets ->
+                    NotificationHistory(file,id.owner,secrets.historyKeys).use { history ->
+                        if(clear)history.clearDelivered(posted)
+                        history.recent(now)
+                    }
+                }
+            }
+            if(active())entries else null
+        } catch(e:CancellationException) { throw e }
+        catch(_:Exception) { null }
+    }
+
+    private suspend fun deliver(id:AlertBinding,options:AlertSettings,messages:List<AlertBatch>,keys:ByteArray) {
         for(batch in messages) {
             currentCoroutineContext().ensureActive()
             verify(id)
             val topic=batch.topic
-            if(topic !in options.topics || topic !in settings.topics)continue
+            if(topic !in options.topics || topic !in settings.topics || topic.missingSource(denied))continue
             val message=batch.copy(singleId=null)
             val sent=try {
                 if(topic !in system.available(settings.topics))continue
                 currentCoroutineContext().ensureActive()
-                system.post(message,options.days,russian)
+                system.post(message,if(topic==AlertTopic.BILLING)options.billingDays else options.days,russian)
             } catch(e:CancellationException) { throw e }
             catch(_:Exception) { false }
             if(!sent) {
@@ -350,8 +531,9 @@ internal class PanelNotifications(
             if(!prefs.edit().putString(topic.channel,batch.action).commit())continue
             // Only finish the receipt after a successful notify(). Cancellation
             // still prevents any subsequent posts, reads or changes of owner.
+            val at=system.now()
             withContext(NonCancellable+alertDisk) {
-                try { NotificationHistory.acknowledge(file,id.owner,message) }
+                try { NotificationHistory.acknowledge(file,id.owner,message,keys,at) }
                 catch(_:android.database.SQLException) {
                     // The next transaction also recognizes the saved receipt.
                 }
@@ -359,29 +541,41 @@ internal class PanelNotifications(
         }
     }
 
-    private fun scan(id:AlertBinding,options:AlertSettings,proposed:AlertCredential?=null):Job {
+    private fun scan(
+        id:AlertBinding,requested:AlertSettings,proposed:AlertCredential?=null,paused:Set<AlertSource> = emptySet()
+    ):Job {
         val now=system.now()
+        val receiptAt=lastAttempt.takeIf { it in 1..now } ?: now
         lastAttempt=now
         if(proposed==null)prefs.edit().putLong("attempt",now).apply()
         checking=true
         val job=scope.launch(start=CoroutineStart.LAZY) {
             try {
+                targetLoad?.join()
+                verify(id)
+                val options=requested.copy(targets=settings.targets)
+                val allowed=settings.scanSources(options.topics,approved,paused)
                 val secrets=withContext(alertDisk) {
                     if(proposed!=null)AlertSecrets(proposed) else vault.load(id)
                 }
                 secrets.use {
+                    if(checkNotNull(secrets.credential.profile.expiresAt)<=now)throw Problem(Fault.SESSION_EXPIRED)
                     val reset=resetTopics
+                    val receipts=postedActions()
                     val start=if(proposed!=null)0 else withContext(alertDisk) {
                         NotificationHistory(file,id.owner,secrets.historyKeys).use { history ->
-                            history.forget(reset)
+                            history.forget(reset,receipts,receiptAt)
                             history.offset()
                         }
                     }
                     val until=SystemClock.elapsedRealtime()+60_000L
-                    val result=try {
+                    val network=system.network()
+                    val response=if(network==null)AlertPoll(emptyList(),start,false,Fault.NETWORK) else try {
                         withTimeout(90_000L) {
                             withContext(Dispatchers.IO) {
-                                reader(secrets.credential).pollAlerts(options,start,Instant.ofEpochMilli(now)) {
+                                reader(secrets.credential.forScan(allowed)).pollAlerts(
+                                    options,start,Instant.ofEpochMilli(now),allowed,paused
+                                ) {
                                     if(SystemClock.elapsedRealtime()>=until)throw Problem(Fault.TIMEOUT)
                                     withContext(Dispatchers.Main.immediate) { verify(id) }
                                 }
@@ -397,25 +591,41 @@ internal class PanelNotifications(
                         AlertPoll(emptyList(),start,false,e.fault)
                     }
                     verify(id)
-                    if(proposed!=null && result.fault!=null)throw Problem(result.fault)
-                    val posted=AlertTopic.entries.associateWith { topic ->
-                        taps[topic]?.first ?: prefs.getString(topic.dismissedReceipt,null)
-                    }
-                    val messages=withContext(alertDisk) {
+                    val validated=network?.validated==true && system.network()==network
+                    unverifiedNetwork=!validated && response.fault?.contactFailure==true
+                    val result=if(AlertTopic.PANEL in options.topics)response.withPanel(validated) else response
+                    if(proposed!=null && result.succeeded.isEmpty())throw Problem(result.fault ?: Fault.FORBIDDEN)
+                    val posted=postedActions()
+                    val nextDenied=(denied-result.succeeded)+result.denied
+                    val (messages,selection)=withContext(alertDisk) {
                         val context=currentCoroutineContext()
                         if(proposed!=null)vault.save(id,secrets)
+                        val selection=if(proposed!=null && options.targets!=AlertTargets())
+                            vault.sealTargets(id,options.targets) else encryptedTargets
                         NotificationHistory(file,id.owner,secrets.historyKeys).use { history ->
-                            history.record(result,posted) { context.ensureActive() }
+                            history.forget(options.topics.filterTo(mutableSetOf()) { it.missingSource(result.denied) },
+                                posted,receiptAt)
+                            history.record(result,posted,now,receiptAt,accessDenied=nextDenied.isNotEmpty()) {
+                                context.ensureActive()
+                            } to selection
                         }
                     }
                     verify(id)
+                    encryptedTargets=selection
+                    val permissionsChanged=nextDenied!=denied
+                    updateDenied(nextDenied)
+                    incomplete=result.incomplete
+                    if(result.oversized || AlertSource.DEVICES in result.succeeded)oversized=result.oversized
+                    failures=if(result.fault==Fault.RATE_LIMIT || validated && result.contactFailed)
+                        (failures+1).coerceAtMost(3) else 0
                     resetTopics=resetTopics-reset
-                    more=result.nextStart>0
+                    more=result.nextStart>0 && AlertSource.USERS in options.sources
                     fault=result.fault
                     settings=settings.copy(enabled=true)
                     provisioning=false
                     if(!save(afterScan=true))throw Problem(Fault.STORAGE)
-                    if(proposed!=null)refresh() else deliver(id,options,messages)
+                    if(proposed!=null || permissionsChanged)refresh()
+                    if(proposed==null)deliver(id,options,messages,secrets.historyKeys)
                 }
             } catch(_:TimeoutCancellationException) {
                 if(isActive)failed(Fault.TIMEOUT)
@@ -428,6 +638,7 @@ internal class PanelNotifications(
                 if(running===currentCoroutineContext().job) {
                     running=null
                     checking=false
+                    historyVersion++
                 }
             }
         }
@@ -436,10 +647,12 @@ internal class PanelNotifications(
         return job
     }
 
-    fun hasTap(action:String)=settings.enabled && taps.values.any { it.first==action }
+    fun hasTap(action:String)=taps.any { (topic,tap) ->
+        tap.first==action && (settings.enabled || topic==AlertTopic.ACCESS && fault?.stopsMonitoring==true)
+    }
 
     fun consume(signedIn:AlertAccount?,action:String):AlertTarget? {
-        if(!owns(signedIn) || binding?.matches(signedIn)!=true || !settings.enabled || !permission() || !system.unlocked())return null
+        if(!owns(signedIn) || binding?.matches(signedIn)!=true || !hasTap(action) || !permission() || !system.unlocked())return null
         val (topic,tap)=taps.entries.firstOrNull { it.value.first==action } ?: return null
         dismiss(topic)
         return AlertTarget(topic,tap.second)

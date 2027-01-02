@@ -73,6 +73,8 @@ class Profile private constructor(
 interface Gateway {
     suspend fun exchange(method: String, path: String, query: Map<String, String> = emptyMap(), body: JsonElement? = null): JsonElement
     suspend fun get(path: String, query: Map<String, String> = emptyMap()) = exchange("GET",path,query)
+    // Called only after the caller validated a complete device page sequence.
+    fun devicePassComplete() {}
 }
 
 private class SingleBody(private val bytes: ByteArray) : RequestBody() {
@@ -134,39 +136,55 @@ class HttpsGateway private constructor(internal val profile: Profile, private va
 // One isolated client per alert scan. Reuse the TLS policy, bounded decoder
 // and cancellation handling only. No management gateway or session fallback.
 internal class NotificationGateway(
-    credential:AlertCredential,builder:OkHttpClient.Builder=defaultHttp()
+    private val credential:AlertCredential,builder:OkHttpClient.Builder=defaultHttp()
 ):Gateway {
     private val profile=credential.profile
     private val client=secureClient(builder)
-    private var nodesRead=false
-    private var pages=0
+    private val reads=mutableMapOf<AlertSource,Int>()
+    private var devicePass=0
+    private var devicePassReads=0
 
     override suspend fun exchange(method:String,path:String,query:Map<String,String>,body:JsonElement?):JsonElement {
         require(method=="GET" && body==null)
-        val allowed=when(path) {
-            "nodes" -> {
-                require(query.isEmpty() && !nodesRead)
-                nodesRead=true
+        val source=requireNotNull(credential.routes.firstOrNull { it.path==path })
+        val calls=reads[source] ?: 0
+        val allowed=when(source) {
+            AlertSource.USERS -> {
+                val start=requireNotNull(query["start"]?.toIntOrNull())
+                require(start in 0..Int.MAX_VALUE-ALERT_PAGE_SIZE && calls<ALERT_PAGES)
+                UserFilter(start=start,desc=false).query(ALERT_PAGE_SIZE)
+            }
+            AlertSource.DEVICES -> {
+                require(calls<ALERT_DEVICE_REQUESTS)
+                require(devicePass in 0 until ALERT_DEVICE_PASSES)
+                require(devicePassReads in 0 until ALERT_DEVICE_PAGES)
+                alertDeviceQuery(devicePassReads*ALERT_DEVICE_PAGE_SIZE)
+            }
+            else -> {
+                require(calls==0)
                 emptyMap()
             }
-            "users" -> {
-                val start=requireNotNull(query["start"]?.toIntOrNull())
-                require(start in 0..Int.MAX_VALUE-ALERT_PAGE_SIZE && pages<ALERT_PAGES)
-                val page=UserFilter(start=start,desc=false).query(ALERT_PAGE_SIZE)
-                require(query==page)
-                pages++
-                page
-            }
-            else -> throw IllegalArgumentException("Unsupported notification route")
         }
+        require(query==allowed)
+        reads[source]=calls+1
+        if(source==AlertSource.DEVICES)devicePassReads++
         if(checkNotNull(profile.expiresAt)<=System.currentTimeMillis())throw Problem(Fault.SESSION_EXPIRED)
-        return client.send(profile.origin,"GET",path,profile,allowed)
+        if(credential.declared?.contains(source)==false)throw Problem(Fault.FORBIDDEN)
+        return client.send(profile.origin,"GET",path,profile,allowed,notification=true)
+    }
+
+    override fun devicePassComplete() {
+        require(AlertSource.DEVICES in credential.routes)
+        require(devicePass in 0 until ALERT_DEVICE_PASSES)
+        require(devicePassReads in 1..ALERT_DEVICE_PAGES)
+        devicePass++
+        devicePassReads=0
     }
 }
 
 private suspend fun OkHttpClient.send(
     origin: HttpUrl, method: String, path: String, profile: Profile?=null,
-    query: Map<String,String> = emptyMap(), body: JsonElement?=null
+    query: Map<String,String> = emptyMap(), body: JsonElement?=null, notification:Boolean=false
 ): JsonElement = suspendCancellableCoroutine { continuation ->
     val url = origin.newBuilder().addPathSegment("api").addPathSegments(path)
     query.forEach { (name,value) -> url.addQueryParameter(name,value) }
@@ -189,7 +207,7 @@ private suspend fun OkHttpClient.send(
         override fun onResponse(call: Call, response: Response) {
             payload?.clear()
             try {
-                val value = response.use { it.decode(profile,write) }
+                val value = response.use { it.decode(profile,write,notification) }
                 continuation.resume(value)
             } catch (e: IOException) {
                 continuation.resumeWithException(Problem(e.asFault(write)))
@@ -207,7 +225,7 @@ private suspend fun OkHttpClient.send(
     })
 }
 
-private fun Response.decode(profile: Profile?, write: Boolean): JsonElement = when(code) {
+private fun Response.decode(profile: Profile?, write: Boolean,notification:Boolean): JsonElement = when(code) {
     204 -> JsonNull
     in 200..299 -> {
         val source = body?.source() ?: throw Problem(Fault.FORMAT)
@@ -242,7 +260,11 @@ private fun Response.decode(profile: Profile?, write: Boolean): JsonElement = wh
     }
     400,409,422 -> throw Problem(if(profile==null) Fault.LOGIN_REJECTED else Fault.VALIDATION)
     429 -> throw Problem(Fault.RATE_LIMIT)
-    else -> throw Problem(if (write) Fault.UNKNOWN_WRITE else Fault.SERVER)
+    else -> throw Problem(when {
+        write -> Fault.UNKNOWN_WRITE
+        notification && code !in 500..599 -> Fault.VALIDATION
+        else -> Fault.SERVER
+    })
 }
 private fun IOException.asFault(write: Boolean): Fault {
     val causes = generateSequence<Throwable>(this) { it.cause }.take(12)

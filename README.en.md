@@ -83,17 +83,28 @@
 
 ### 🔔 Notifications
 
-Notifications are off by default. Choose events, interval and thresholds under **More → Connection → Notifications**. The defaults are 30 minutes between checks, a 3-day expiry warning and traffic alerts at 80% and 100% of a limited plan. The first check silently records the current state. Subsequent checks report threshold crossings, expired subscriptions, node outages and recoveries. Unlimited plans are skipped for traffic alerts.
+Choose events, interval and thresholds under **More → Connection → Notifications**. Checks are off by default. Upgrading from 1.2.0 keeps your previous categories. Each new category requires opt-in. The first successful check of each source is silent, including after a filter or threshold change.
 
-1. Create a **separate read-only API token** in the panel. Grant only the permissions you need. Use `nodes:list` for nodes and `users:list` for subscriptions and traffic. Exclude full access and write permissions.
-2. Turn on notifications and grant Android permission. Enter the separate token and confirm its permissions. Remnawave 3.4.11 lets the app verify list access but does not report all token permissions. Check them in the panel.
-3. Tap **Verify and enable**. The app encrypts and saves the address and background token on this device even if you chose to leave the main token unsaved. Unlock the device once after a reboot. Checks can then run with the screen locked, without opening the app or using biometrics.
+Create a **separate read-only API token** with only the permissions you need from the table. Exclude full access and write permissions.
 
-Timing is approximate. Doze and background restrictions, including those on Huawei devices, can delay checks. Reopen the app after a force stop. Each check covers up to 800 users and continues large lists in batches.
+| Events | Permissions |
+|---|---|
+| Node availability, node traffic limits, online user count, a drop in Xray uptime | `nodes:list` |
+| Subscription expiry, user traffic usage, first connection | `users:list` |
+| Upcoming VPS payments and overdue bills starting the following UTC day | `infra-billing:list-billing-nodes` |
+| New HWID device | `hwid-user-devices:list` |
+| Personal HWID device limit | `users:list`, `hwid-user-devices:list`, `subscription-settings:get`. Also `external-squads:list` for external squad members |
+| Panel availability and access diagnostics | Reuse the selected checks. Only when monitored on their own do these events require `system:metadata` |
 
-Tap a notification to open the affected record during an active session. Multiple events or a fresh sign-in take you to the relevant list. Sign in with the same main token. Set up the background token again if access is denied.
+Allow notifications in Android, enter the separate token and tap **Verify and enable**. The app never changes permissions or falls back to your main token. Verify permissions in the panel because Remnawave 3.4.11 does not expose all grants. Other checks continue if only some reads return 403. After correcting permissions, tap **Check now**. If the token is rejected, configure it again.
 
-Turning off notifications, signing out, switching connections or entering demo mode deletes the background token and check history from this device. If the main profile is unsaved, you can also turn off checks and remove the background token on the sign-in screen. Revoke the token in the panel.
+- Choose nodes and users from the last list you opened or enter a node UUID or user ID. Filters apply locally to the entire event group. Each check covers up to 800 users and resumes on the next run. HWID requires a complete panel snapshot of up to 4,000 devices. Incomplete lists are skipped.
+- A panel connectivity alert requires two consecutive failed checks on a validated network. A successful response signals recovery. The online user count must reach the threshold twice in a row. Recovery requires two readings at or below 90% of the threshold.
+- The default interval is 30 minutes. Unlock the device once after a reboot. Checks can then run with the screen locked without biometrics. Doze, Android background limits and pauses after errors can delay delivery. Reopen the app after a force stop.
+
+The address and background token are encrypted on this device even if you leave the main profile unsaved. **Notification history** keeps up to 100 delivered summaries for 30 days without names, addresses or identifiers. You can clear it separately. Tap a notification to open a record in an active session or the relevant section after signing in with the same main token.
+
+Turning off notifications, signing out, switching connections or entering demo mode deletes the background token and history. With no saved main profile you can also turn off checks on the sign-in screen. Revoke the token in the panel.
 
 ## ⬇️ Download
 

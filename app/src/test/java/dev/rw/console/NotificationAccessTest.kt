@@ -1,8 +1,7 @@
 package dev.rw.console
 
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.*
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -79,7 +78,35 @@ class NotificationAccessTest {
             blocked("GET","users",query)
     }
 
-    private fun https(block:suspend (MockWebServer,(Long)->NotificationGateway)->Unit) {
+    @Test fun expandedReadsMatchThePinnedGetContractAndRequireAnExplicitSelection()=runBlocking {
+        val contract=Json.parseToJsonElement(File("../docs/contract.json").readText()).arr().map { it.obj() }
+        for(source in AlertSource.entries) {
+            val row=contract.single { it.text("path")=="/api/"+source.path && it.text("method")=="GET" }
+            assertEquals("read",row.text("kind"))
+            assertEquals("api",row.text("role"))
+            assertEquals(source.scope,row.text("scope"))
+        }
+        val key=AlertCredential.prepare(account(),token(second,""","scopes":["hwid-user-devices:list"]"""),true)
+        val client=OkHttpClient.Builder().addInterceptor { error("Unexpected network access") }
+        val api=NotificationGateway(key.forScan(setOf(AlertSource.BILLING,AlertSource.DEVICES)),client)
+        suspend fun blocked(path:String,query:Map<String,String> = emptyMap()) {
+            assertTrue(runCatching { api.get(path,query) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        for(path in listOf("nodes","users","system/metadata","hwid/devices/42","hwid/devices/stats",
+            "infra-billing/providers","subscription-settings","external-squads","hwid/devices?start=0"))
+            blocked(path)
+        blocked("infra-billing/nodes",mapOf("size" to "1"))
+        assertEquals(Fault.FORBIDDEN,(runCatching { api.get("infra-billing/nodes") }.exceptionOrNull() as Problem).fault)
+        val page=alertDeviceQuery(0)
+        for(query in listOf(emptyMap(),page+("filters" to "[]"),page+("sorting" to "[]"),
+            page+("start" to "1"),page+("size" to "1001")))blocked("hwid/devices",query)
+        assertTrue(runCatching { api.exchange("POST","hwid/devices",page) }.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    private fun https(
+        routes:Set<AlertSource> = setOf(AlertSource.NODES,AlertSource.USERS),
+        block:suspend (MockWebServer,(Long)->NotificationGateway)->Unit
+    ) {
         val cert=HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
         val serverKeys=HandshakeCertificates.Builder().heldCertificate(cert).build()
         val clientKeys=HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
@@ -88,7 +115,7 @@ class NotificationAccessTest {
             server.start()
             val user=account(server.url("/").toString())
             fun reader(exp:Long)=NotificationGateway(
-                AlertCredential.prepare(user,token(second,exp=exp),true),
+                AlertCredential.prepare(user,token(second,exp=exp),true).forScan(routes),
                 OkHttpClient.Builder().callTimeout(5,TimeUnit.SECONDS).sslSocketFactory(clientKeys.sslSocketFactory(),clientKeys.trustManager))
             runBlocking { block(server,::reader) }
         }
@@ -121,6 +148,197 @@ class NotificationAccessTest {
         assertEquals(ALERT_PAGES+1,server.requestCount)
     }
 
+    @Test fun anUnknownClientErrorIsNotEvidenceOfAPanelOutage()=https { server,reader ->
+        for((code,fault) in listOf(418 to Fault.VALIDATION,429 to Fault.RATE_LIMIT,503 to Fault.SERVER)) {
+            server.enqueue(MockResponse().setResponseCode(code))
+            val problem=runCatching { reader(4102444800L).get("nodes") }.exceptionOrNull() as Problem
+            assertEquals(fault,problem.fault)
+        }
+    }
+
+    @Test fun standaloneHealthUsesOneSmallAuthenticatedMetadataRead()=https(setOf(AlertSource.METADATA)) { server,reader ->
+        val settings=AlertSettings(true,setOf(AlertTopic.ACCESS,AlertTopic.PANEL))
+        server.enqueue(MockResponse().setBody(
+            """{"response":{"version":"$PANEL_VERSION","git":{"backend":{"commitSha":"$STABLE_BACKEND_SHA"}}}}"""))
+        val api=reader(4102444800L)
+        val result=api.pollAlerts(settings,0,java.time.Instant.now()).withPanel(validated=true)
+        assertEquals(setOf(AlertSource.METADATA),result.succeeded)
+        assertTrue(result.samples.all { it.crossing(null)==null })
+        val request=server.takeRequest()
+        assertEquals("/api/system/metadata",request.path)
+        assertEquals("Bearer "+token(second),request.getHeader("Authorization"))
+        assertTrue(runCatching { api.get("nodes") }.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(1,server.requestCount)
+    }
+
+    @Test fun billingAndDeviceQueriesAreFixedBoundedAndUseOnlyTheBackgroundBearer()=
+        https(setOf(AlertSource.BILLING,AlertSource.DEVICES,AlertSource.HWID_SETTINGS,AlertSource.SQUADS)) { server,reader ->
+            val api=reader(4102444800L)
+            suspend fun verify(path:String,query:Map<String,String> = emptyMap()) {
+                server.enqueue(MockResponse().setBody("""{"response":{}}"""))
+                api.get(path,query)
+                val request=server.takeRequest()
+                assertEquals("GET",request.method)
+                assertEquals("Bearer "+token(second),request.getHeader("Authorization"))
+                assertNull(request.getHeader("Cookie"))
+                val url=checkNotNull(request.requestUrl)
+                assertEquals("/api/$path",url.encodedPath)
+                assertEquals(query,url.queryParameterNames.associateWith(url::queryParameter))
+                assertTrue(runCatching { api.get(path,query) }.exceptionOrNull() is IllegalArgumentException)
+            }
+            for(path in listOf("infra-billing/nodes","subscription-settings","external-squads"))verify(path)
+            repeat(ALERT_DEVICE_PASSES) {
+                repeat(ALERT_DEVICE_PAGES) { index ->
+                    verify("hwid/devices",alertDeviceQuery(index*ALERT_DEVICE_PAGE_SIZE))
+                }
+                api.devicePassComplete()
+            }
+            assertTrue(runCatching { api.get("hwid/devices",alertDeviceQuery(0)) }
+                .exceptionOrNull() is IllegalArgumentException)
+            assertEquals(3+ALERT_DEVICE_REQUESTS,server.requestCount)
+        }
+
+    private fun deviceRow(user:Int,code:String)=buildJsonObject {
+        put("userId",user);put("hwid",code)
+        put("createdAt","2028-04-15T12:00:00Z");put("updatedAt","2028-04-15T12:00:00Z")
+    }
+    private fun deviceBody(devices:List<JsonObject>,start:Int,total:Int=devices.size)=buildJsonObject {
+        put("response",buildJsonObject {
+            put("total",total)
+            put("devices",JsonArray(devices.drop(start).take(ALERT_DEVICE_PAGE_SIZE)))
+        })
+    }.toString()
+
+    @Test fun realGatewayPollWalksShortListsTwiceAndResumesAtNextPage()=
+        https(setOf(AlertSource.DEVICES)) { server,reader ->
+            val settings=AlertSettings(enabled=true,topics=setOf(AlertTopic.NEW_DEVICE))
+            val now=java.time.Instant.parse("2028-04-15T12:00:00Z")
+            suspend fun poll(devices:List<JsonObject>,expected:List<Int>) {
+                for(start in expected)server.enqueue(MockResponse().setBody(deviceBody(devices,start)))
+                val result=reader(4102444800L).pollAlerts(settings,0,now)
+                assertNull(result.fault)
+                assertFalse(result.oversized)
+                assertTrue(result.incomplete.isEmpty())
+                assertEquals(devices.size,result.devices?.owners?.size)
+                assertEquals(expected,List(expected.size) {
+                    val request=server.takeRequest()
+                    assertEquals("GET",request.method)
+                    assertEquals("Bearer "+token(second),request.getHeader("Authorization"))
+                    assertNull(request.getHeader("Cookie"))
+                    assertEquals(0L,request.bodySize)
+                    val url=checkNotNull(request.requestUrl)
+                    assertEquals("/api/hwid/devices",url.encodedPath)
+                    val start=url.queryParameter("start")!!.toInt()
+                    assertEquals(alertDeviceQuery(start),url.queryParameterNames.associateWith(url::queryParameter))
+                    start
+                })
+            }
+            for(size in listOf(0,1,333,500))
+                poll((1..size).map { deviceRow(1,"fixture-$it") },listOf(0,0))
+            poll((1..ALERT_DEVICE_PAGE_SIZE+1).map { deviceRow(1,"fixture-$it") },listOf(0,500,0,500))
+            val full=List(ALERT_DEVICE_PAGES*ALERT_DEVICE_PASSES) {
+                (it%ALERT_DEVICE_PAGES)*ALERT_DEVICE_PAGE_SIZE
+            }
+            poll((1..ALERT_DEVICE_LIMIT).map { deviceRow(1,"fixture-$it") },full)
+            assertEquals(4*2+4+ALERT_DEVICE_REQUESTS,server.requestCount)
+        }
+
+    @Test fun realGatewayPollNeverPublishesDifferentDevicePasses()=
+        https(setOf(AlertSource.DEVICES)) { server,reader ->
+            val settings=AlertSettings(enabled=true,topics=setOf(AlertTopic.NEW_DEVICE))
+            val now=java.time.Instant.parse("2028-04-15T12:00:00Z")
+            val original=(1..ALERT_DEVICE_PAGE_SIZE+1).map { deviceRow(1,"fixture-$it") }
+            val changed=original.toMutableList().also { it[250]=deviceRow(1,"fixture-replacement") }
+            for((devices,start) in listOf(original to 0,original to ALERT_DEVICE_PAGE_SIZE,
+                changed to 0,changed to ALERT_DEVICE_PAGE_SIZE))
+                server.enqueue(MockResponse().setBody(deviceBody(devices,start)))
+            val result=reader(4102444800L).pollAlerts(settings,0,now)
+            assertNull(result.fault)
+            assertNull(result.devices)
+            assertTrue(result.samples.isEmpty())
+            assertEquals(setOf(AlertSource.DEVICES),result.incomplete)
+            assertEquals(listOf(0,500,0,500),List(4) {
+                val request=server.takeRequest()
+                assertEquals("GET",request.method)
+                request.requestUrl!!.queryParameter("start")!!.toInt()
+            })
+            assertEquals(4,server.requestCount)
+        }
+
+    @Test fun realGatewayPollRejectsDuplicateChangedTotalAndFailedDevicePages()=
+        https(setOf(AlertSource.DEVICES)) { server,reader ->
+            val settings=AlertSettings(enabled=true,topics=setOf(AlertTopic.NEW_DEVICE))
+            val now=java.time.Instant.parse("2028-04-15T12:00:00Z")
+            suspend fun poll(fault:Fault,requests:Int) {
+                val result=reader(4102444800L).pollAlerts(settings,0,now)
+                assertEquals(fault,result.fault)
+                assertNull(result.devices)
+                assertTrue(result.samples.isEmpty())
+                repeat(requests) {
+                    val request=server.takeRequest()
+                    assertEquals("GET",request.method)
+                    assertEquals("/api/hwid/devices",request.requestUrl!!.encodedPath)
+                }
+            }
+            server.enqueue(MockResponse().setBody(buildJsonObject {
+                put("response",buildJsonObject {
+                    put("total",2)
+                    put("devices",JsonArray(listOf(deviceRow(1,"duplicate"),deviceRow(1,"duplicate"))))
+                })
+            }.toString()))
+            poll(Fault.FORMAT,1)
+            val first=(1..ALERT_DEVICE_PAGE_SIZE).map { deviceRow(1,"fixture-$it") }
+            server.enqueue(MockResponse().setBody(deviceBody(first,0,total=ALERT_DEVICE_PAGE_SIZE+1)))
+            server.enqueue(MockResponse().setBody(deviceBody(first,ALERT_DEVICE_PAGE_SIZE,total=ALERT_DEVICE_PAGE_SIZE)))
+            poll(Fault.COUNT_CHANGED,2)
+            server.enqueue(MockResponse().setBody(deviceBody(first,0,total=ALERT_DEVICE_PAGE_SIZE+1)))
+            server.enqueue(MockResponse().setResponseCode(503))
+            poll(Fault.SERVER,2)
+            assertEquals(5,server.requestCount)
+        }
+
+    @Test fun realGatewayRefusesEarlyDeviceRestartAndThirdPass()=
+        https(setOf(AlertSource.DEVICES)) { server,reader ->
+            suspend fun rejected(block:suspend ()->Unit) {
+                assertTrue(runCatching { block() }.exceptionOrNull() is IllegalArgumentException)
+            }
+            suspend fun accept(api:NotificationGateway,start:Int) {
+                server.enqueue(MockResponse().setBody("""{"response":{"total":0,"devices":[]}}"""))
+                api.get("hwid/devices",alertDeviceQuery(start))
+                val request=server.takeRequest()
+                assertEquals("GET",request.method)
+                assertEquals(start.toString(),request.requestUrl!!.queryParameter("start"))
+            }
+            val api=reader(4102444800L)
+            accept(api,0)
+            rejected { api.get("hwid/devices",alertDeviceQuery(0)) }
+            rejected { api.get("hwid/devices",alertDeviceQuery(1000)) }
+            assertEquals(1,server.requestCount)
+            accept(api,500)
+            api.devicePassComplete()
+            accept(api,0)
+            rejected { api.get("hwid/devices",alertDeviceQuery(0)) }
+            accept(api,500)
+            api.devicePassComplete()
+            val before=server.requestCount
+            rejected { api.get("hwid/devices",alertDeviceQuery(0)) }
+            rejected { api.get("hwid/devices",alertDeviceQuery(500)) }
+            rejected { api.devicePassComplete() }
+            assertEquals(before,server.requestCount)
+            val full=reader(4102444800L)
+            repeat(ALERT_DEVICE_PASSES) {
+                repeat(ALERT_DEVICE_PAGES) { index ->
+                    accept(full,index*ALERT_DEVICE_PAGE_SIZE)
+                }
+                full.devicePassComplete()
+            }
+            val total=server.requestCount
+            assertEquals(4+ALERT_DEVICE_REQUESTS,total)
+            rejected { full.get("hwid/devices",alertDeviceQuery(0)) }
+            rejected { full.devicePassComplete() }
+            assertEquals(total,server.requestCount)
+        }
+
     @Test fun notificationPollUsesExistingReadScopesAndStopsOnThrottling() = https { server,reader ->
         val api=reader(4102444800L)
         val fixture=Json.parseToJsonElement(File("src/main/assets/demo.json").readText()).obj()
@@ -148,11 +366,11 @@ class NotificationAccessTest {
         }
     }
 
-    @Test fun revokedAndInsufficientTokensStopAtTheFirstDeniedRead()=https { server,reader ->
+    @Test fun revokedAndInsufficientTokensCannotRunTheOnlySelectedRead()=https { server,reader ->
         for((status,fault) in listOf(401 to Fault.UNAUTHORIZED,403 to Fault.FORBIDDEN)) {
             server.enqueue(MockResponse().setResponseCode(status))
             val error=runCatching {
-                reader(4102444800L).pollAlerts(AlertSettings(enabled=true),0,java.time.Instant.now())
+                reader(4102444800L).pollAlerts(AlertSettings(enabled=true,topics=setOf(AlertTopic.NODES)),0,java.time.Instant.now())
             }.exceptionOrNull() as Problem
             assertEquals(fault,error.fault)
             assertTrue(error.fault.stopsMonitoring)
