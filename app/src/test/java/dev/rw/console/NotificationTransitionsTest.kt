@@ -93,6 +93,28 @@ class NotificationTransitionsTest {
         assertNull(use(100,leapDay.plusSeconds(9*86400L)))
     }
 
+    @Test fun nonzeroManualNodeCounterResetRearmsOnlyAfterASignificantDrop() {
+        fun use(used:Long,at:Instant=now)=sample(AlertTopic.NODE_TRAFFIC,node(used),at)
+        assertNull(use(100))
+        assertNull(use(70)) // Small fluctuation keeps the reached level.
+        assertNull(use(85))
+        // Below half of the peak kept across the fluctuation: a new baseline.
+        assertNull(use(45))
+        assertEquals(80,use(85))
+        assertEquals(100,use(100))
+        // Manual reset to a small nonzero value inside the same period.
+        assertNull(use(10))
+        assertEquals(80,use(80))
+        assertEquals(100,use(100))
+        // Exactly half is not less than half and must not re-arm.
+        marks.clear()
+        assertNull(use(100))
+        assertNull(use(50))
+        assertNull(use(90))
+        assertNull(use(49))
+        assertEquals(80,use(85))
+    }
+
     @Test fun highOnlineCountsAndRecoveryNeedTwoReadingsAndOfflineHasNoLoad() {
         fun online(count:Int)=sample(AlertTopic.LOAD,node(online=count))
         assertNull(online(99))

@@ -157,6 +157,12 @@ internal data class AlertSample(
     private fun AlertMark.counterReset(previous:AlertMark)=
         previous.period!=0L && period>previous.period && value<previous.value
 
+    // A manual reset inside the same period may leave a nonzero counter.
+    // Less than half of the last observed value is a new baseline; smaller
+    // fluctuations keep the previous level and cannot re-arm it.
+    private fun AlertMark.significantDrop(previous:AlertMark)=
+        previous.value>0L && value<=(previous.value-1)/2
+
     fun updated(previous:AlertMark?):AlertMark? {
         if(connecting)return previous
         val next=mark ?: return null
@@ -178,12 +184,14 @@ internal data class AlertSample(
             AlertTopic.NODE_TRAFFIC -> when {
                 next.period<previous.period -> previous
                 // Nodes lack a last-reset timestamp. Require actual zero or a
-                // drop across the scheduled boundary, never just a new date.
-                next.value==0L || next.counterReset(previous) -> next
+                // drop across the scheduled boundary or below half of the
+                // previous actual value, never just a new date or small noise.
+                next.value==0L || next.counterReset(previous) || next.significantDrop(previous) -> next
                 // The reset task runs during the day. Do not keep waiting
                 // for a drop weeks after the boundary has passed.
                 else -> next.copy(level=maxOf(previous.level,next.level),
-                    period=if(onResetDay && previous.period!=0L)previous.period else next.period)
+                    period=if(onResetDay && previous.period!=0L)previous.period else next.period,
+                    value=maxOf(previous.value,next.value))
             }
             AlertTopic.FIRST_CONNECTION -> if(previous.level==1 || next.level==0)previous else next
             else -> next
