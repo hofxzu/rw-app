@@ -240,6 +240,42 @@ class NotificationTransitionsTest {
         assertTrue(realTimeout.contactFailed)
     }
 
+    @Test fun blockedNodeChannelKeepsApprovedDiagnosticsWithoutMetadata()=runTest {
+        val config=settings.copy(topics=setOf(AlertTopic.NODES,AlertTopic.PANEL))
+        val approved=setOf(AlertSource.NODES)
+        assertEquals(setOf(AlertSource.NODES),config.scanSources(setOf(AlertTopic.PANEL),approved,emptySet()))
+        assertEquals(setOf(AlertSource.NODES),config.scanSources(setOf(AlertTopic.NODES,AlertTopic.PANEL),approved,emptySet()))
+        assertEquals(emptySet<AlertSource>(),config.scanSources(setOf(AlertTopic.PANEL),emptySet(),emptySet()))
+        assertEquals(emptySet<AlertSource>(),config.scanSources(setOf(AlertTopic.PANEL),approved,setOf(AlertSource.NODES)))
+        val standalone=config.copy(topics=setOf(AlertTopic.PANEL))
+        assertEquals(setOf(AlertSource.METADATA),
+            standalone.scanSources(setOf(AlertTopic.PANEL),setOf(AlertSource.METADATA),emptySet()))
+        val calls=mutableListOf<String>()
+        var fail:Fault?=null
+        val api=object:Gateway {
+            override suspend fun exchange(method:String,path:String,query:Map<String,String>,body:JsonElement?):JsonElement {
+                check(method=="GET" && body==null && query.isEmpty())
+                calls+=path
+                fail?.let { throw Problem(it) }
+                check(path=="nodes")
+                return JsonArray(listOf(node()))
+            }
+        }
+        val deliverable=config.copy(topics=setOf(AlertTopic.PANEL))
+        val allowed=config.scanSources(deliverable.topics,approved,emptySet())
+        val result=api.pollAlerts(deliverable,0,now,allowed=allowed)
+        assertEquals(listOf("nodes"),calls)
+        assertEquals(setOf(AlertSource.NODES),result.succeeded)
+        assertTrue(result.samples.isEmpty())
+        fail=Fault.NETWORK
+        val offline=api.pollAlerts(deliverable,0,now,allowed=allowed)
+        assertTrue(offline.succeeded.isEmpty())
+        assertTrue(offline.contactFailed)
+        val sample=offline.withPanel(validated=false).samples.single { it.topic==AlertTopic.PANEL }
+        assertNull(sample.crossing(AlertMark(0)))
+        assertEquals(0,sample.updated(AlertMark(0))?.level)
+    }
+
     @Test fun billingNeedsOnlyItsReadScopeAndAMalformedReplyDoesNotPoisonOtherSources()=runTest {
         val calls=mutableListOf<String>()
         val fixture=node().withFields("countryCode" to JsonPrimitive("XX"))

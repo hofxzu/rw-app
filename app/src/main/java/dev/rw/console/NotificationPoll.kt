@@ -163,7 +163,11 @@ private class AlertScan(
         if(!selected(AlertSource.DEVICES))return
         val active=activeLimits()
         val trackNew=AlertTopic.NEW_DEVICE in settings.topics
-        if(!trackNew && active.isEmpty())return
+        if(!trackNew && active.isEmpty()) {
+            if(settings.topics.none { it.source==AlertSource.DEVICES })
+                read(AlertSource.DEVICES) { api.get("hwid/devices",alertDeviceQuery(0)).obj() }
+            return
+        }
         val pages=DevicePages(settings.targets)
         repeat(ALERT_DEVICE_PAGES) { index ->
             read(AlertSource.DEVICES) {
@@ -190,8 +194,10 @@ private class AlertScan(
         read(AlertSource.BILLING) {
             api.billingNodes().rows.mapNotNull { it.billingSample(settings,now) }
         }?.let { samples+=it }
-        if(selected(AlertSource.USERS) &&
-            (settings.topics.any { it.source==AlertSource.USERS } || selected(AlertSource.DEVICES)))users()
+        if(selected(AlertSource.USERS)) {
+            if(settings.topics.any { it.source==AlertSource.USERS || it==AlertTopic.DEVICE_LIMIT })users()
+            else read(AlertSource.USERS) { api.users(UserFilter(desc=false),ALERT_PAGE_SIZE) }
+        }
         deviceSamples()
         if(succeeded.isEmpty() && denied.isNotEmpty() && fault==null)throw Problem(Fault.FORBIDDEN)
         if(AlertTopic.ACCESS in settings.topics) {
@@ -209,5 +215,7 @@ internal suspend fun Gateway.pollAlerts(
     paused:Set<AlertSource> = emptySet(),checkAccess:suspend ()->Unit={}
 ):AlertPoll {
     if(!settings.enabled || settings.topics.isEmpty())return AlertPoll(emptyList(),start,false,null)
-    return AlertScan(this,settings,start,now,settings.sources.intersect(allowed),paused,checkAccess).run()
+    // The caller has already separated approved GET sources from deliverable
+    // topics. settings.topics only controls which samples may be produced.
+    return AlertScan(this,settings,start,now,allowed,paused,checkAccess).run()
 }

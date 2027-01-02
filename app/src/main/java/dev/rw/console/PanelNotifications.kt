@@ -292,7 +292,7 @@ internal class PanelNotifications(
             return
         }
         blocked=settings.topics-topics
-        if(topics.isEmpty() || settings.copy(topics=topics).sources.none { it in settings.sources })return
+        if(topics.isEmpty() || settings.scanSources(topics,settings.sources,emptySet()).isEmpty())return
         if(taps.containsKey(AlertTopic.ACCESS))dismiss(AlertTopic.ACCESS)
         val owner=UUID.randomUUID().toString()
         val id=AlertBinding(owner,signedIn.stamp(owner))
@@ -375,7 +375,7 @@ internal class PanelNotifications(
                 if(!save())return stop(Fault.STORAGE)
             }
             blocked.forEach(::dismiss)
-            val active=settings.copy(topics=settings.topics-blocked).availableSources(denied).intersect(settings.sources)
+            val active=settings.scanSources(settings.topics-blocked,approved,denied)
             if(active.isEmpty()) {
                 cancelCheck()
                 system.stop()
@@ -413,7 +413,7 @@ internal class PanelNotifications(
             return null
         }
         val paused=if(manual)emptySet() else denied
-        if(options.availableSources(paused).intersect(settings.sources).isEmpty()) {
+        if(settings.scanSources(options.topics,approved,paused).isEmpty()) {
             if(scheduled)runCatching { system.stop() }
             return null
         }
@@ -540,16 +540,17 @@ internal class PanelNotifications(
                 targetLoad?.join()
                 verify(id)
                 val options=requested.copy(targets=settings.targets)
-                val allowed=options.availableSources(paused).intersect(settings.sources).intersect(approved)
+                val allowed=settings.scanSources(options.topics,approved,paused)
                 val secrets=withContext(alertDisk) {
                     if(proposed!=null)AlertSecrets(proposed) else vault.load(id)
                 }
                 secrets.use {
                     if(checkNotNull(secrets.credential.profile.expiresAt)<=now)throw Problem(Fault.SESSION_EXPIRED)
                     val reset=resetTopics
+                    val receipts=postedActions()
                     val start=if(proposed!=null)0 else withContext(alertDisk) {
                         NotificationHistory(file,id.owner,secrets.historyKeys).use { history ->
-                            history.forget(reset)
+                            history.forget(reset,receipts,receiptAt)
                             history.offset()
                         }
                     }
@@ -588,7 +589,8 @@ internal class PanelNotifications(
                         val selection=if(proposed!=null && options.targets!=AlertTargets())
                             vault.sealTargets(id,options.targets) else encryptedTargets
                         NotificationHistory(file,id.owner,secrets.historyKeys).use { history ->
-                            history.forget(options.topics.filterTo(mutableSetOf()) { it.missingSource(result.denied) })
+                            history.forget(options.topics.filterTo(mutableSetOf()) { it.missingSource(result.denied) },
+                                posted,receiptAt)
                             history.record(result,posted,now,receiptAt,accessDenied=nextDenied.isNotEmpty()) {
                                 context.ensureActive()
                             } to selection

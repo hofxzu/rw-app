@@ -141,11 +141,11 @@ class NotificationDevicesTest {
         assertEquals(mapOf("1" to null,"2" to null,"3" to 1,"4" to 1),levels())
         calls.clear()
         global=false
-        assertTrue(levels().values.all { it==null })
+        assertEquals(mapOf("1" to null,"2" to null,"3" to null,"4" to null),levels())
         assertFalse("hwid/devices" in calls)
         calls.clear()
         users=users.take(2)
-        assertTrue(levels().values.all { it==null })
+        assertEquals(mapOf("1" to null,"2" to null),levels())
         assertEquals(listOf("users"),calls)
     }
 

@@ -221,6 +221,34 @@ class NotificationLifecycleTest {
         assertEquals(AlertTopic.NODES,posted.last().first.topic)
     }
 
+    @Test fun blockedNodeChannelKeepsApprovedDiagnosticsActive()=exercise {
+        blocked=setOf(AlertTopic.NODES)
+        enable(setOf(AlertTopic.NODES,AlertTopic.PANEL))
+        assertTrue(posted.isEmpty())
+        assertEquals(15,scheduled)
+        assertEquals(1,calls.get())
+        online=false
+        failure=Fault.NETWORK
+        tick()
+        assertTrue(posted.isEmpty())
+        tick()
+        val (down,downAction)=posted.single()
+        assertEquals(AlertTopic.PANEL,down.topic)
+        assertEquals(mapOf(1 to 1),down.counts)
+        assertTrue(attempts.none { it.topic==AlertTopic.NODES })
+        failure=null
+        time+=2_000_000
+        manager.check(scheduled=true)?.join()
+        idle()
+        val (back,backAction)=posted.last()
+        assertEquals(AlertTopic.PANEL,back.topic)
+        assertEquals(mapOf(0 to 1),back.counts)
+        assertNotEquals(downAction,backAction)
+        assertEquals(2,posted.size)
+        assertTrue(attempts.none { it.topic==AlertTopic.NODES })
+        assertTrue(calls.get()>=4)
+    }
+
     @Test fun oneForbiddenRouteDoesNotDisableTheTokenOrSpamDiagnostics()=exercise {
         enable(setOf(AlertTopic.ACCESS,AlertTopic.NODES,AlertTopic.TRAFFIC,AlertTopic.PANEL))
         forbidden=setOf("nodes")
@@ -506,6 +534,63 @@ class NotificationLifecycleTest {
             NotificationHistory(file,"two",keys).use { history ->
                 assertTrue(history.recent(time).isEmpty())
                 assertTrue(history.record(one,now=time) {}.isEmpty())
+            }
+            assertTrue(SQLiteDatabase.deleteDatabase(file))
+        }
+    }
+
+    @Test fun historyKeepsRecordsFromBeforeAClockRollback()=exercise {
+        withContext(Dispatchers.IO) {
+            val file=File(context.noBackupFilesDir,"rollback.db")
+            val keys=ByteArray(AlertSecrets.KEY_BYTES) { it.toByte() }
+            val baseline=AlertPoll(listOf(AlertSample(AlertTopic.NODES,nodeId,AlertMark(0))),0,true,null)
+            val event=AlertPoll(listOf(AlertSample(AlertTopic.NODES,nodeId,AlertMark(1))),0,true,null)
+            val batch=NotificationHistory(file,"rollback",keys).use { history ->
+                assertTrue(history.record(baseline,now=time) {}.isEmpty())
+                history.record(event,now=time) {}.single()
+            }
+            assertTrue(NotificationHistory.acknowledge(file,"rollback",batch,keys,time))
+            NotificationHistory(file,"rollback",keys).use { history ->
+                val entry=listOf(DeliveredAlert(time,AlertTopic.NODES,mapOf(1 to 1)))
+                assertEquals(entry,history.recent(time))
+                assertEquals(entry,history.recent(time-60_000L))
+                assertEquals(entry,history.recent(time))
+            }
+            assertTrue(SQLiteDatabase.deleteDatabase(file))
+        }
+    }
+
+    @Test fun savedReceiptIsArchivedOnceBeforeForgetAndClearedHistoryStaysCleared()=exercise {
+        withContext(Dispatchers.IO) {
+            val file=File(context.noBackupFilesDir,"receipts.db")
+            val keys=ByteArray(AlertSecrets.KEY_BYTES) { it.toByte() }
+            fun node(level:Int)=AlertPoll(listOf(AlertSample(AlertTopic.NODES,nodeId,AlertMark(level))),0,true,null)
+            NotificationHistory(file,"receipts",keys).use { history ->
+                history.record(node(0),now=time) {}
+                val batch=history.record(node(1),now=time) {}.single()
+                val posted=mapOf(AlertTopic.NODES to batch.action)
+                // A failed SQL acknowledgement leaves pending; reset or a
+                // partial 403 then forgets that state before record() runs.
+                history.forget(setOf(AlertTopic.NODES),posted,time)
+                history.forget(setOf(AlertTopic.NODES),posted,time)
+                assertTrue(history.record(node(1),posted,time) {}.isEmpty())
+                assertEquals(listOf(DeliveredAlert(time,AlertTopic.NODES,mapOf(1 to 1))),history.recent(time))
+                // Undelivered pending is discarded, never archived.
+                history.record(node(0),now=time) {}
+                val unsent=history.record(node(1),now=time) {}.single()
+                history.forget(setOf(AlertTopic.NODES),emptyMap(),time)
+                assertTrue(history.record(node(1),mapOf(AlertTopic.NODES to unsent.action),time) {}.isEmpty())
+                assertEquals(1,history.recent(time).size)
+                // Explicitly cleared history is not restored by a stale receipt.
+                val usage=AlertPoll(listOf(AlertSample(AlertTopic.TRAFFIC,"42",AlertMark(0))),0,false,null)
+                val reached=AlertPoll(listOf(AlertSample(AlertTopic.TRAFFIC,"42",AlertMark(80))),0,false,null)
+                history.record(usage,now=time) {}
+                val traffic=history.record(reached,now=time) {}.single()
+                val receipt=mapOf(AlertTopic.TRAFFIC to traffic.action)
+                history.clearDelivered(receipt)
+                history.forget(setOf(AlertTopic.TRAFFIC),receipt,time)
+                assertTrue(history.record(reached,receipt,time) {}.isEmpty())
+                assertTrue(history.recent(time).isEmpty())
             }
             assertTrue(SQLiteDatabase.deleteDatabase(file))
         }

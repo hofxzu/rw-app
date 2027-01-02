@@ -54,13 +54,42 @@ internal class NotificationHistory private constructor(private val db:SQLiteData
         it.getInt(0)
     }
 
-    fun forget(topics:Set<AlertTopic>) {
+    fun forget(
+        topics:Set<AlertTopic>, posted:Map<AlertTopic,String?> = emptyMap(),
+        receiptAt:Long = System.currentTimeMillis()
+    ) {
         if(topics.isEmpty())return
-        if(topics.containsAll(AlertTopic.entries.filter { it.forUser }))db.execSQL("UPDATE progress SET start=0")
-        if(AlertTopic.NEW_DEVICE in topics)db.execSQL("DELETE FROM devices")
-        topics.forEach {
-            db.delete("pending","topic=?",arrayOf(it.channel))
-            db.delete("marks","topic=?",arrayOf(it.channel))
+        db.beginTransaction()
+        try {
+            reconcile(topics,posted,receiptAt)
+            if(topics.containsAll(AlertTopic.entries.filter { it.forUser }))db.execSQL("UPDATE progress SET start=0")
+            if(AlertTopic.NEW_DEVICE in topics)db.execSQL("DELETE FROM devices")
+            topics.forEach {
+                db.delete("pending","topic=?",arrayOf(it.channel))
+                db.delete("marks","topic=?",arrayOf(it.channel))
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    // A saved delivery receipt must reach the history before reset or denial
+    // forgets its pending row. Repeated reconciliation archives the action once.
+    private fun reconcile(topics:Set<AlertTopic>, posted:Map<AlertTopic,String?>, receiptAt:Long) {
+        if(posted.isEmpty())return
+        val matches=mutableListOf<AlertBatch>()
+        db.rawQuery("SELECT topic,action,counts FROM pending",null).use { rows ->
+            while(rows.moveToNext()) {
+                val topic=AlertTopic.entries.first { it.channel==rows.getString(0) }
+                if(topic !in topics)continue
+                val action=rows.getString(1)
+                if(posted[topic]!=action)continue
+                val data=unseal("pending/${topic.channel}/$action",rows.getBlob(2))
+                matches+=AlertBatch(topic,counts(data),null,action,retry=true)
+            }
+        }
+        matches.forEach { batch ->
+            archive(batch,receiptAt)
+            db.delete("pending","topic=? AND action=?",arrayOf(batch.topic.channel,batch.action))
         }
     }
 
@@ -121,7 +150,7 @@ internal class NotificationHistory private constructor(private val db:SQLiteData
                 val action=rows.getString(0)
                 val data=unseal("delivered/$action",rows.getBlob(1))
                 val at=data.long
-                if(at<=now-ALERT_RETENTION_MS || at>now) {
+                if(at<=now-ALERT_RETENTION_MS) {
                     expired+=action
                     continue
                 }

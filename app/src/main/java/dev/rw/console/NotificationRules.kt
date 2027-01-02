@@ -80,21 +80,41 @@ internal data class AlertSettings(
         require(percentages.isNotEmpty() && thresholds.containsAll(percentages))
         require(nodeThresholds.containsAll(nodePercentages) && onlineLimit in 1..1_000_000)
     }
-    // Panel/access checks share existing requests. Only a standalone monitor
-    // needs metadata. Squad overrides are fetched only for relevant users.
-    val sources:Set<AlertSource> get()=buildSet {
-        topics.mapNotNullTo(this) { it.source }
-        if(AlertTopic.DEVICE_LIMIT in topics) {
+    private fun explicitSources(selected:Set<AlertTopic>):Set<AlertSource> = buildSet {
+        selected.mapNotNullTo(this) { it.source }
+        if(AlertTopic.DEVICE_LIMIT in selected) {
             add(AlertSource.USERS)
             add(AlertSource.HWID_SETTINGS)
             add(AlertSource.SQUADS)
         }
+    }
+    // Panel/access checks share existing requests. Only a standalone monitor
+    // needs metadata. Squad overrides are fetched only for relevant users.
+    val sources:Set<AlertSource> get()=buildSet {
+        addAll(explicitSources(topics))
         if(isEmpty() && topics.isNotEmpty())add(AlertSource.METADATA)
     }
     fun availableSources(paused:Set<AlertSource>):Set<AlertSource> {
         if(paused.isEmpty())return sources
         val active=topics.filterNot { it.missingSource(paused) }.toSet()
         return copy(topics=active).sources.intersect(sources)-paused
+    }
+    // Deliverable topics only decide what can be shown. Approved reads are
+    // separate. Panel/access may reuse an approved diagnostic read without
+    // silently adding metadata or another scope.
+    fun scanSources(
+        deliverable:Set<AlertTopic>, approved:Set<AlertSource>, paused:Set<AlertSource>
+    ):Set<AlertSource> {
+        val active=deliverable.filterNot { it.missingSource(paused) }.toSet()
+        if(active.isEmpty())return emptySet()
+        val needed=explicitSources(active).intersect(sources)-paused
+        val allowed=needed.intersect(approved)
+        if(allowed.isNotEmpty()||active.none { it==AlertTopic.PANEL || it==AlertTopic.ACCESS })return allowed
+        val diagnostic=availableSources(paused).intersect(approved)
+        val pick=AlertSource.entries.firstOrNull {
+            it in diagnostic && it!=AlertSource.HWID_SETTINGS && it!=AlertSource.SQUADS
+        } ?: return emptySet()
+        return setOf(pick)
     }
     fun resetSince(old:AlertSettings):Set<AlertTopic> = buildSet {
         addAll(old.topics-topics)
@@ -300,6 +320,7 @@ internal fun JsonObject.nodeSamples(settings:AlertSettings,now:Instant):List<Ale
 }
 
 internal fun JsonObject.billingSample(settings:AlertSettings,now:Instant):AlertSample? {
+    if(AlertTopic.BILLING !in settings.topics)return null
     if(!settings.targets.node(text("nodeUuid").lowercase()))return null
     val dueAt=text("nextBillingAt").instantOrNull() ?: return null
     val due=Instant.ofEpochMilli(dueAt).atOffset(ZoneOffset.UTC).toLocalDate()
