@@ -80,6 +80,7 @@ class NotificationEntryTest {
         val platform=object:NotificationSystem by notificationsApi {
             var clock=now-720_000
             override fun now()=clock
+            override fun network()=AlertNetwork(10,true)
             val trafficPosts=mutableListOf<AlertBatch>()
             override fun post(batch:AlertBatch,days:Int,russian:Boolean):Boolean {
                 if(batch.topic!=AlertTopic.TRAFFIC)return notificationsApi.post(batch,days,russian)
@@ -328,7 +329,8 @@ class NotificationEntryTest {
             tag(list).performScrollToNode(hasTestTag("notify-error"))
             ui.runOnIdle {
                 check(model.connected && model.error==null && model.notifications.fault==Fault.FORBIDDEN)
-                check(reads.get()==afterRetries+1 && jobs.getPendingJob(NOTIFICATION_JOB)==null)
+                // A 403 on one route is ambiguous until the other selected read is checked.
+                check(reads.get()==afterRetries+2 && jobs.getPendingJob(NOTIFICATION_JOB)==null)
             }
             changes.set(1)
             select(list,"notify-enabled")

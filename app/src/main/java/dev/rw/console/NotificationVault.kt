@@ -10,6 +10,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -95,6 +96,38 @@ internal class NotificationVault(context:Context,suffix:String="") {
             val credential=AlertCredential.restore(plain.decodeToString(4,split),plain.decodeToString(split,end))
             require(!binding.matches(AlertAccount.from(credential.profile)))
             AlertSecrets(credential,plain.copyOfRange(end,plain.size))
+        } finally { plain.fill(0) }
+    }
+
+    // Keep the 1.2.0 envelope unchanged. Selection changes use the same
+    // per-install key with independent AAD and never rewrite the credential.
+    private fun selectionKey():SecretKey {
+        check(user.isUserUnlocked)
+        return store.getKey(alias,null) as? SecretKey ?: throw Problem(Fault.STORAGE)
+    }
+
+    fun sealTargets(binding:AlertBinding,targets:AlertTargets):String {
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE,selectionKey())
+        cipher.updateAAD(binding.aad()+"/targets".encodeToByteArray())
+        check(cipher.iv.size==12)
+        val plain=(targets.nodes.joinToString(",")+"\n"+targets.users.joinToString(",")).encodeToByteArray()
+        return try { Base64.getEncoder().encodeToString(cipher.iv+cipher.doFinal(plain)) }
+        finally { plain.fill(0) }
+    }
+
+    fun openTargets(binding:AlertBinding,encoded:String):AlertTargets {
+        require(encoded.length in 40..8192)
+        val data=Base64.getDecoder().decode(encoded)
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE,selectionKey(),GCMParameterSpec(128,data,0,12))
+        cipher.updateAAD(binding.aad()+"/targets".encodeToByteArray())
+        val plain=cipher.doFinal(data,12,data.size-12)
+        return try {
+            val parts=plain.decodeToString().split('\n')
+            require(parts.size==2)
+            fun ids(value:String)=if(value.isEmpty())emptySet() else value.split(',').toSet()
+            AlertTargets(ids(parts[0]),ids(parts[1]))
         } finally { plain.fill(0) }
     }
 

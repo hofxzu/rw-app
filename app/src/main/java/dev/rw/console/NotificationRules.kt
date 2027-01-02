@@ -24,6 +24,8 @@ internal enum class AlertTopic(val channel:String,val title:Label,val source:Ale
 internal val legacyTopics=setOf(AlertTopic.NODES,AlertTopic.EXPIRY,AlertTopic.TRAFFIC)
 internal val AlertTopic.forNode get()=source==AlertSource.NODES || this==AlertTopic.BILLING
 internal val AlertTopic.forUser get()=source==AlertSource.USERS || source==AlertSource.DEVICES
+internal fun AlertTopic.missingSource(denied:Set<AlertSource>)=
+    source!=null && source in denied || this==AlertTopic.DEVICE_LIMIT && AlertSource.USERS in denied
 
 internal const val ALERT_SELECTION_LIMIT=100
 internal fun validAlertUser(value:String)=value.toLongOrNull()?.let { it in 1..9007199254740991L && it.toString()==value }==true

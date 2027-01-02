@@ -10,28 +10,39 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
+internal const val ALERT_HISTORY_LIMIT=100
+internal const val ALERT_RETENTION_MS=30L*24*60*60*1000
+private const val MARK_LIMIT=50_000
+internal data class DeliveredAlert(val at:Long,val topic:AlertTopic,val counts:Map<Int,Int>)
+
 // Accessed only on the serial disk dispatcher. Public progress consists of a
 // random generation, offset and scan counters. No raw entity IDs or dates.
-internal class NotificationHistory(file:File,scope:String,keys:ByteArray):Closeable {
+internal class NotificationHistory private constructor(private val db:SQLiteDatabase,keys:ByteArray):Closeable {
     private val hash=MessageDigest.getInstance("SHA-256")
     private val salt=keys.copyOfRange(0,32)
     private val secret=SecretKeySpec(keys,32,32,"AES")
     private val cipher=Cipher.getInstance("AES/GCM/NoPadding")
-    private val db=SQLiteDatabase.openOrCreateDatabase(file,null)
 
-    init {
+    constructor(file:File,scope:String,keys:ByteArray):this(SQLiteDatabase.openOrCreateDatabase(file,null),keys) {
         try {
             db.execSQL("CREATE TABLE IF NOT EXISTS progress(owner TEXT, start INTEGER, users INTEGER, nodes INTEGER)")
             db.execSQL("CREATE TABLE IF NOT EXISTS marks(id TEXT PRIMARY KEY, topic TEXT, mark BLOB, scan INTEGER)")
             db.execSQL("CREATE INDEX IF NOT EXISTS marks_by_scan ON marks(topic,scan)")
             db.execSQL("CREATE TABLE IF NOT EXISTS pending(topic TEXT PRIMARY KEY, action TEXT NOT NULL, counts BLOB NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS delivered(action TEXT PRIMARY KEY, detail BLOB NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS devices(id INTEGER PRIMARY KEY, snapshot BLOB NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS billing(scan INTEGER NOT NULL)")
             val matches=db.rawQuery("SELECT owner FROM progress",null).use { it.moveToFirst() && it.getString(0)==scope }
             if(!matches) {
+                db.execSQL("DELETE FROM delivered")
+                db.execSQL("DELETE FROM devices")
+                db.execSQL("DELETE FROM billing")
                 db.execSQL("DELETE FROM pending")
                 db.execSQL("DELETE FROM marks")
                 db.execSQL("DELETE FROM progress")
                 db.execSQL("INSERT INTO progress VALUES(?,0,1,1)",arrayOf(scope))
             }
+            db.execSQL("INSERT INTO billing SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM billing)")
         } catch(e:Exception) {
             db.close()
             throw e
@@ -44,6 +55,7 @@ internal class NotificationHistory(file:File,scope:String,keys:ByteArray):Closea
     }
 
     fun forget(topics:Set<AlertTopic>) {
+        if(AlertTopic.NEW_DEVICE in topics)db.execSQL("DELETE FROM devices")
         topics.forEach {
             db.delete("pending","topic=?",arrayOf(it.channel))
             db.delete("marks","topic=?",arrayOf(it.channel))
@@ -76,15 +88,66 @@ internal class NotificationHistory(file:File,scope:String,keys:ByteArray):Closea
             while(it.moveToNext()) {
                 val id=it.getString(0)
                 val mark=unseal(id,it.getBlob(1))
-                require(mark.remaining()==12)
-                put(id,AlertMark(mark.int,mark.long))
+                require(mark.remaining()==12 || mark.remaining()==20)
+                put(id,AlertMark(mark.int,mark.long,if(mark.hasRemaining())mark.long else 0))
             }
         }
     }
 
+    private fun counts(data:ByteBuffer):Map<Int,Int> = buildMap {
+        require(data.remaining() in 8..128 && data.remaining()%8==0)
+        while(data.hasRemaining()) {
+            val level=data.int
+            val count=data.int
+            require(count>0 && put(level,count)==null)
+        }
+    }
+
+    private fun archive(batch:AlertBatch,at:Long) {
+        val name=batch.topic.channel.encodeToByteArray()
+        val data=ByteBuffer.allocate(12+name.size+batch.counts.size*8).putLong(at).putInt(name.size).put(name)
+        batch.counts.forEach { (level,count) -> data.putInt(level).putInt(count) }
+        db.execSQL("INSERT OR IGNORE INTO delivered VALUES(?,?)",
+            arrayOf<Any>(batch.action,seal("delivered/"+batch.action,data)))
+        db.execSQL("DELETE FROM delivered WHERE rowid IN (SELECT rowid FROM delivered ORDER BY rowid DESC LIMIT -1 OFFSET $ALERT_HISTORY_LIMIT)")
+    }
+
+    fun recent(now:Long):List<DeliveredAlert> = buildList {
+        val expired=mutableListOf<String>()
+        db.rawQuery("SELECT action,detail FROM delivered ORDER BY rowid DESC",null).use { rows ->
+            while(rows.moveToNext()) {
+                val action=rows.getString(0)
+                val data=unseal("delivered/$action",rows.getBlob(1))
+                val at=data.long
+                if(at<=now-ALERT_RETENTION_MS || at>now) {
+                    expired+=action
+                    continue
+                }
+                val length=data.int
+                require(length in 1..64)
+                val name=ByteArray(length).also { data.get(it) }.decodeToString()
+                val topic=AlertTopic.entries.single { it.channel==name }
+                add(DeliveredAlert(at,topic,counts(data)))
+            }
+        }
+        expired.forEach { db.delete("delivered","action=?",arrayOf(it)) }
+    }
+
+    // Clearing the log must not re-arm any rule or lose an unsent batch.
+    fun clearDelivered(posted:Map<AlertTopic,String?>) {
+        db.beginTransaction()
+        try {
+            posted.forEach { (topic,action) ->
+                if(action!=null)db.delete("pending","topic=? AND action=?",arrayOf(topic.channel,action))
+            }
+            db.execSQL("DELETE FROM delivered")
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
     // At most one aggregate per topic. Retried notifications open a list:
     // singleId is only ever held in memory during the original scan.
-    private fun pending(posted:Map<AlertTopic,String?>):MutableMap<AlertTopic,AlertBatch> {
+    private fun pending(posted:Map<AlertTopic,String?>,receiptAt:Long):MutableMap<AlertTopic,AlertBatch> {
         val batches=mutableMapOf<AlertTopic,AlertBatch>()
         db.rawQuery("SELECT topic,action,counts FROM pending",null).use { rows ->
             while(rows.moveToNext()) {
@@ -92,16 +155,12 @@ internal class NotificationHistory(file:File,scope:String,keys:ByteArray):Closea
                 val action=rows.getString(1)
                 require(uuidPattern.matches(action))
                 val data=unseal("pending/${topic.channel}/$action",rows.getBlob(2))
-                val counts=mutableMapOf<Int,Int>()
-                while(data.hasRemaining()) {
-                    val level=data.int
-                    counts[level]=data.int
-                }
-                batches[topic]=AlertBatch(topic,counts,null,action,retry=true)
+                batches[topic]=AlertBatch(topic,counts(data),null,action,retry=true)
             }
         }
         // A successful post can survive process death just before its SQL acknowledgement.
         for(batch in batches.values.toList())if(posted[batch.topic]==batch.action) {
+            archive(batch,receiptAt)
             db.delete("pending","topic=? AND action=?",arrayOf(batch.topic.channel,batch.action))
             batches.remove(batch.topic)
         }
@@ -116,16 +175,49 @@ internal class NotificationHistory(file:File,scope:String,keys:ByteArray):Closea
             arrayOf<Any>(batch.topic.channel,batch.action,sealed))
     }
 
-    fun record(poll:AlertPoll,posted:Map<AlertTopic,String?> = emptyMap(),checkActive:()->Unit):List<AlertBatch> {
+    private fun compareDevices(snapshot:AlertDevices,onAdded:(String)->Unit) {
+        val previous=db.rawQuery("SELECT snapshot FROM devices WHERE id=1",null).use { rows ->
+            if(!rows.moveToFirst())null else {
+                val data=unseal("devices",rows.getBlob(0))
+                require(data.remaining()%32==0 && data.remaining()<=ALERT_DEVICE_LIMIT*32)
+                buildSet<String> {
+                    val bytes=ByteArray(32)
+                    while(data.hasRemaining()) {
+                        data.get(bytes)
+                        add(Base64.getEncoder().encodeToString(bytes))
+                    }
+                }
+            }
+        }
+        snapshot.additions(previous).forEach(onAdded)
+        if(previous==snapshot.owners.keys)return
+        val next=ByteBuffer.allocate(snapshot.owners.size*32)
+        for(key in snapshot.owners.keys)next.put(Base64.getDecoder().decode(key))
+        db.execSQL("INSERT OR REPLACE INTO devices VALUES(1,?)",arrayOf<Any>(seal("devices",next)))
+    }
+
+    fun record(
+        poll:AlertPoll,posted:Map<AlertTopic,String?> = emptyMap(),now:Long=System.currentTimeMillis(),
+        receiptAt:Long=now,checkActive:()->Unit
+    ):List<AlertBatch> {
         db.beginTransaction()
         try {
-            val batches=pending(posted)
+            val batches=pending(posted,receiptAt)
+            recent(now)
             val changes=mutableMapOf<AlertTopic,AlertChanges>()
+            fun add(topic:AlertTopic,level:Int,id:String) {
+                changes.getOrPut(topic) { AlertChanges(topic,batches[topic]) }.add(level,id)
+            }
             val (users,nodes)=db.rawQuery("SELECT users,nodes FROM progress",null).use {
                 check(it.moveToFirst())
                 it.getLong(0) to it.getLong(1)
             }
-            val nodeSnapshot=poll.samples.any { it.topic==AlertTopic.NODES }
+            val billing=db.rawQuery("SELECT scan FROM billing",null).use {
+                check(it.moveToFirst())
+                it.getLong(0)
+            }
+            val nodeSnapshot=AlertSource.NODES in poll.succeeded || poll.samples.any { it.topic.source==AlertSource.NODES }
+            val billingSnapshot=AlertSource.BILLING in poll.succeeded
             for(chunk in poll.samples.asSequence().chunked(400)) {
                 checkActive()
                 val batch=chunk.associateBy(::key)
@@ -134,28 +226,43 @@ internal class NotificationHistory(file:File,scope:String,keys:ByteArray):Closea
                     checkActive()
                     val previous=marks[id]
                     val next=sample.updated(previous)
-                    val scan=if(sample.topic==AlertTopic.NODES)nodes else users
+                    val scan=when(sample.topic.source) {
+                        AlertSource.NODES -> nodes
+                        AlertSource.BILLING -> billing
+                        else -> users
+                    }
                     if(next==null) {
                         if(previous!=null)db.delete("marks","id=?",arrayOf(id))
                     } else if(previous==next) {
                         db.execSQL("UPDATE marks SET scan=? WHERE id=?",arrayOf<Any>(scan,id))
                     } else {
-                        val mark=ByteBuffer.allocate(12).putInt(next.level).putLong(next.period)
+                        val mark=ByteBuffer.allocate(20).putInt(next.level).putLong(next.period).putLong(next.value)
                         db.execSQL("INSERT OR REPLACE INTO marks VALUES(?,?,?,?)",
                             arrayOf<Any>(id,sample.topic.channel,seal(id,mark),scan))
                     }
-                    sample.crossing(previous)?.let { level ->
-                        changes.getOrPut(sample.topic) {
-                            AlertChanges(sample.topic,batches[sample.topic])
-                        }.add(level,sample.id)
-                    }
+                    sample.crossing(previous)?.let { level -> add(sample.topic,level,sample.id) }
                 }
             }
+            poll.devices?.let { snapshot ->
+                compareDevices(snapshot) { id -> add(AlertTopic.NEW_DEVICE,1,id) }
+            }
             // Keep a full extra scan for records missed during concurrent list edits.
-            if(poll.usersComplete)db.delete("marks","topic!=? AND scan<?",
-                arrayOf(AlertTopic.NODES.channel,(users-1).toString()))
-            if(nodeSnapshot)db.delete("marks","topic=? AND scan<?",
-                arrayOf(AlertTopic.NODES.channel,(nodes-1).toString()))
+            // A successful user page says nothing about HWID, billing or nodes.
+            val touched=poll.samples.mapTo(mutableSetOf()) { it.topic }
+            for(topic in AlertTopic.entries) {
+                val complete=when(topic.source) {
+                    AlertSource.NODES -> nodes.takeIf { nodeSnapshot }
+                    AlertSource.BILLING -> billing.takeIf { billingSnapshot }
+                    AlertSource.USERS -> users.takeIf { poll.usersComplete }
+                    else -> null
+                }
+                if(complete!=null)db.delete("marks","topic=? AND scan<?",
+                    arrayOf(topic.channel,(complete-1).toString()))
+                if(topic in touched)db.execSQL("DELETE FROM marks WHERE rowid IN "+
+                    "(SELECT rowid FROM marks WHERE topic=? ORDER BY scan DESC,rowid DESC LIMIT -1 OFFSET $MARK_LIMIT)",
+                    arrayOf(topic.channel))
+            }
+            if(billingSnapshot)db.execSQL("UPDATE billing SET scan=scan+1")
             db.execSQL("UPDATE progress SET start=?, users=?, nodes=?",
                 arrayOf(poll.nextStart.toLong(),if(poll.usersComplete)users+1 else users,if(nodeSnapshot)nodes+1 else nodes))
             for((topic,events) in changes) {
@@ -172,11 +279,18 @@ internal class NotificationHistory(file:File,scope:String,keys:ByteArray):Closea
     companion object {
         // A late acknowledgement must never recreate a deleted DB, initialize
         // an old generation over a new one, or delete a newer aggregate.
-        fun acknowledge(file:File,owner:String,batch:AlertBatch):Boolean {
+        fun acknowledge(file:File,owner:String,batch:AlertBatch,keys:ByteArray,at:Long=System.currentTimeMillis()):Boolean {
             if(!file.exists())return false
-            return SQLiteDatabase.openDatabase(file.path,null,SQLiteDatabase.OPEN_READWRITE).use { db ->
-                db.delete("pending","topic=? AND action=? AND EXISTS (SELECT 1 FROM progress WHERE owner=?)",
-                    arrayOf(batch.topic.channel,batch.action,owner))==1
+            val db=SQLiteDatabase.openDatabase(file.path,null,SQLiteDatabase.OPEN_READWRITE)
+            return NotificationHistory(db,keys).use { history ->
+                db.beginTransaction()
+                try {
+                    val removed=db.delete("pending","topic=? AND action=? AND EXISTS (SELECT 1 FROM progress WHERE owner=?)",
+                        arrayOf(batch.topic.channel,batch.action,owner))==1
+                    if(removed)history.archive(batch,at)
+                    db.setTransactionSuccessful()
+                    removed
+                } finally { db.endTransaction() }
             }
         }
     }
