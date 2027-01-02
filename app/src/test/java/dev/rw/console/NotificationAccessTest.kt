@@ -79,6 +79,31 @@ class NotificationAccessTest {
             blocked("GET","users",query)
     }
 
+    @Test fun expandedReadsMatchThePinnedGetContractAndRequireAnExplicitSelection()=runBlocking {
+        val contract=Json.parseToJsonElement(File("../docs/contract.json").readText()).arr().map { it.obj() }
+        for(source in AlertSource.entries) {
+            val row=contract.single { it.text("path")=="/api/"+source.path && it.text("method")=="GET" }
+            assertEquals("read",row.text("kind"))
+            assertEquals("api",row.text("role"))
+            assertEquals(source.scope,row.text("scope"))
+        }
+        val key=AlertCredential.prepare(account(),token(second,""","scopes":["hwid-user-devices:list"]"""),true)
+        val client=OkHttpClient.Builder().addInterceptor { error("Unexpected network access") }
+        val api=NotificationGateway(key.forScan(setOf(AlertSource.BILLING,AlertSource.DEVICES)),client)
+        suspend fun blocked(path:String,query:Map<String,String> = emptyMap()) {
+            assertTrue(runCatching { api.get(path,query) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        for(path in listOf("nodes","users","system/metadata","hwid/devices/42","hwid/devices/stats",
+            "infra-billing/providers","subscription-settings","external-squads","hwid/devices?start=0"))
+            blocked(path)
+        blocked("infra-billing/nodes",mapOf("size" to "1"))
+        assertEquals(Fault.FORBIDDEN,(runCatching { api.get("infra-billing/nodes") }.exceptionOrNull() as Problem).fault)
+        val page=alertDeviceQuery(0)
+        for(query in listOf(emptyMap(),page+("filters" to "[]"),page+("sorting" to "[]"),
+            page+("start" to "1"),page+("size" to "1001")))blocked("hwid/devices",query)
+        assertTrue(runCatching { api.exchange("POST","hwid/devices",page) }.exceptionOrNull() is IllegalArgumentException)
+    }
+
     private fun https(block:suspend (MockWebServer,(Long)->NotificationGateway)->Unit) {
         val cert=HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
         val serverKeys=HandshakeCertificates.Builder().heldCertificate(cert).build()
@@ -119,6 +144,14 @@ class NotificationAccessTest {
         assertTrue(runCatching { api.users(UserFilter(desc=false),ALERT_PAGE_SIZE) }
             .exceptionOrNull() is IllegalArgumentException)
         assertEquals(ALERT_PAGES+1,server.requestCount)
+    }
+
+    @Test fun anUnknownClientErrorIsNotEvidenceOfAPanelOutage()=https { server,reader ->
+        for((code,fault) in listOf(418 to Fault.VALIDATION,429 to Fault.RATE_LIMIT,503 to Fault.SERVER)) {
+            server.enqueue(MockResponse().setResponseCode(code))
+            val problem=runCatching { reader(4102444800L).get("nodes") }.exceptionOrNull() as Problem
+            assertEquals(fault,problem.fault)
+        }
     }
 
     @Test fun notificationPollUsesExistingReadScopesAndStopsOnThrottling() = https { server,reader ->

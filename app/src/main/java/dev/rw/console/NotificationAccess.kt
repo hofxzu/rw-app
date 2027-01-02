@@ -7,6 +7,29 @@ import okhttp3.HttpUrl
 import java.security.MessageDigest
 import java.util.Base64
 
+// Remnawave 3.4.11, read endpoints in docs/contract.json. A scan gets
+// only the routes for which the user explicitly enabled an event.
+internal enum class AlertSource(val path:String,val scope:String) {
+    NODES("nodes","nodes:list"),
+    USERS("users","users:list"),
+    BILLING("infra-billing/nodes","infra-billing:list-billing-nodes"),
+    DEVICES("hwid/devices","hwid-user-devices:list"),
+    HWID_SETTINGS("subscription-settings","subscription-settings:get"),
+    SQUADS("external-squads","external-squads:list"),
+    METADATA("system/metadata","system:metadata")
+}
+
+internal const val ALERT_DEVICE_PAGE_SIZE=500
+internal const val ALERT_DEVICE_PAGES=8
+internal const val ALERT_DEVICE_LIMIT=ALERT_DEVICE_PAGE_SIZE*ALERT_DEVICE_PAGES
+
+// The pair is unique in both supported editions. Never send a device or
+// user identifier in a query or depend on the edition-specific LIKE filter.
+internal fun alertDeviceQuery(start:Int)=mapOf(
+    "start" to start.toString(),"size" to ALERT_DEVICE_PAGE_SIZE.toString(),
+    "sorting" to """[{"id":"userId","desc":false},{"id":"hwid","desc":false}]"""
+)
+
 // Only the signed-in UI holds this identity. The monitor never needs a login
 // token, even when the user chose not to save the main connection in Vault.
 internal class AlertAccount private constructor(internal val origin:HttpUrl,internal val uuid:String) {
@@ -28,13 +51,18 @@ internal class AlertAccount private constructor(internal val origin:HttpUrl,inte
     }
 }
 
-internal class AlertCredential private constructor(internal val profile:Profile) {
+internal class AlertCredential private constructor(
+    internal val profile:Profile,
+    val declared:Set<AlertSource>?,
+    val routes:Set<AlertSource> = setOf(AlertSource.NODES,AlertSource.USERS)
+) {
     override fun toString()="AlertCredential(redacted)"
+    fun forScan(sources:Set<AlertSource>)=AlertCredential(profile,declared,sources.toSet())
 
     companion object {
         private val compactJwt=Regex("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
         private val fields=setOf("uuid","username","role","iat","exp","scopes")
-        private val reads=setOf(JsonPrimitive("nodes:list"),JsonPrimitive("users:list"))
+        private val reads=AlertSource.entries.associateBy { JsonPrimitive(it.scope) }
 
         fun prepare(account:AlertAccount,raw:String,confirmed:Boolean):AlertCredential {
             if(!confirmed)throw Problem(Fault.TOKEN)
@@ -55,10 +83,14 @@ internal class AlertCredential private constructor(internal val profile:Profile)
             if(claims.text("role")!="API" || !uuidPattern.matches(claims.text("uuid")) ||
                 claims["username"]?.let { it!=JsonNull }==true || profile.expiresAt==null ||
                 !fields.containsAll(claims.keys))throw Problem(Fault.TOKEN)
-            claims["scopes"]?.let { scopes ->
-                if(scopes !is JsonArray || scopes.isEmpty() || scopes.any { it !in reads })throw Problem(Fault.TOKEN)
+            val declared=claims["scopes"]?.let { scopes ->
+                if(scopes !is JsonArray || scopes.isEmpty())throw Problem(Fault.TOKEN)
+                scopes.mapTo(mutableSetOf()) { scope ->
+                    if(scope !is JsonPrimitive)throw Problem(Fault.TOKEN)
+                    reads[scope] ?: throw Problem(Fault.TOKEN)
+                }
             }
-            return AlertCredential(profile)
+            return AlertCredential(profile,declared)
         }
     }
 }
