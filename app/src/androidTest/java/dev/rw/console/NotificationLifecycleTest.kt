@@ -272,6 +272,9 @@ class NotificationLifecycleTest {
         assertTrue(manager.denied.isEmpty())
         assertEquals(2,attempts.size) // first successful observation after re-enabling is silent
         assertEquals(AlertTopic.TRAFFIC,posted.single().first.topic)
+        // A restarted process has no attached UI session until the screen reopens.
+        assertNull(manager.history(account))
+        manager.attach(account)
         assertEquals(2,checkNotNull(manager.history(account)).size)
         online=true
         tick()
