@@ -188,10 +188,13 @@ class NotificationAccessTest {
                 assertTrue(runCatching { api.get(path,query) }.exceptionOrNull() is IllegalArgumentException)
             }
             for(path in listOf("infra-billing/nodes","subscription-settings","external-squads"))verify(path)
-            repeat(ALERT_DEVICE_PAGES) { index -> verify("hwid/devices",alertDeviceQuery(index*ALERT_DEVICE_PAGE_SIZE)) }
-            assertTrue(runCatching { api.get("hwid/devices",alertDeviceQuery(ALERT_DEVICE_LIMIT)) }
+            repeat(ALERT_DEVICE_REQUESTS) { call ->
+                val index=call%ALERT_DEVICE_PAGES
+                verify("hwid/devices",alertDeviceQuery(index*ALERT_DEVICE_PAGE_SIZE))
+            }
+            assertTrue(runCatching { api.get("hwid/devices",alertDeviceQuery(0)) }
                 .exceptionOrNull() is IllegalArgumentException)
-            assertEquals(3+ALERT_DEVICE_PAGES,server.requestCount)
+            assertEquals(3+ALERT_DEVICE_REQUESTS,server.requestCount)
         }
 
     @Test fun notificationPollUsesExistingReadScopesAndStopsOnThrottling() = https { server,reader ->

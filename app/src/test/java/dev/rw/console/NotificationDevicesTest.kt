@@ -18,6 +18,8 @@ class NotificationDevicesTest {
     private var denied=emptySet<String>()
     private var partial=false
     private var moreThanBudget=false
+    private var deviceRequests=0
+    private var onDeviceRequest:((Int)->Unit)?=null
     private val config=AlertSettings(true,setOf(AlertTopic.NEW_DEVICE,AlertTopic.DEVICE_LIMIT))
     private fun user(id:Int,limit:Int?,squad:String?=null)=buildJsonObject {
         put("id",id);put("username","fixture");put("expireAt","2028-12-01T10:00:00Z")
@@ -51,6 +53,7 @@ class NotificationDevicesTest {
                     "hwid/devices" -> {
                         val start=query.getValue("start").toInt()
                         assertEquals(alertDeviceQuery(start),query)
+                        onDeviceRequest?.invoke(deviceRequests++)
                         put("total",if(moreThanBudget)ALERT_DEVICE_LIMIT+1 else devices.size)
                         put("devices",JsonArray(devices.drop(start).take(ALERT_DEVICE_PAGE_SIZE-(if(partial)1 else 0))))
                     }
@@ -82,7 +85,7 @@ class NotificationDevicesTest {
         val first=api.pollAlerts(config,0,now)
         val below=first.samples.single().mark
         assertEquals(0,below?.level)
-        assertEquals(listOf("users","subscription-settings","hwid/devices"),calls)
+        assertEquals(listOf("users","subscription-settings","hwid/devices","hwid/devices"),calls)
         val a=checkNotNull(first.devices)
         devices=listOf(device(1,"fixture-a"),device(1,"fixture-b"))
         val next=api.pollAlerts(config,0,now)
@@ -103,7 +106,7 @@ class NotificationDevicesTest {
     @Test fun incompleteAndOversizedScansCannotPublishOrPrune()=runTest {
         devices=(1..ALERT_DEVICE_PAGE_SIZE+1).map { device(1,"synthetic-$it") }
         val completed=api.pollAlerts(config,0,now)
-        assertEquals(2,calls.count { it=="hwid/devices" })
+        assertEquals(2*ALERT_DEVICE_PASSES,calls.count { it=="hwid/devices" })
         assertEquals(devices.size,completed.devices?.owners?.size)
         for(overflow in listOf(false,true)) {
             calls.clear()
@@ -133,7 +136,7 @@ class NotificationDevicesTest {
         overrideEnabled=true
         suspend fun levels()=api.pollAlerts(limitOnly,0,now).samples.associate { it.id to it.mark?.level }
         assertEquals(mapOf("1" to null,"2" to null,"3" to null,"4" to 1),levels())
-        assertEquals(1,calls.count { it=="hwid/devices" })
+        assertEquals(ALERT_DEVICE_PASSES,calls.count { it=="hwid/devices" })
         global=true
         overrideEnabled=false
         assertEquals(mapOf("1" to null,"2" to null,"3" to 1,"4" to null),levels())
@@ -169,5 +172,38 @@ class NotificationDevicesTest {
         val unavailable=api.pollAlerts(config,0,now)
         assertTrue(unavailable.samples.isEmpty())
         assertNotNull(unavailable.devices)
+    }
+
+    @Test fun replacedDeviceBetweenPagesNeverPublishesAMixedSnapshot()=runTest {
+        users=listOf(user(1,1))
+        devices=(1..ALERT_DEVICE_PAGE_SIZE+1).map { device(1,"fixture-$it") }
+        val baseline=api.pollAlerts(config,0,now)
+        val previous=checkNotNull(baseline.devices)
+        assertEquals(devices.size,previous.owners.size)
+        assertEquals(1,baseline.samples.single().mark?.level)
+        calls.clear()
+        deviceRequests=0
+        // Equal total: an old device is removed and a new one appended between
+        // the first and second page of the first pass. The first pass mixes
+        // two states; the repeated pass differs and must not be published.
+        onDeviceRequest={ index ->
+            if(index==1)devices=devices.toMutableList().also {
+                it.removeAt(10)
+                it+=device(1,"fixture-replacement")
+            }
+        }
+        val mixed=api.pollAlerts(config,0,now)
+        assertNull(mixed.fault)
+        assertNull(mixed.devices)
+        assertTrue(mixed.samples.isEmpty())
+        assertTrue(AlertSource.DEVICES in mixed.incomplete)
+        assertEquals(2*ALERT_DEVICE_PASSES,calls.count { it=="hwid/devices" })
+        onDeviceRequest=null
+        // A stable list continues to work and reports only the real replacement.
+        val stable=api.pollAlerts(config,0,now)
+        val snapshot=checkNotNull(stable.devices)
+        assertEquals(devices.size,snapshot.owners.size)
+        assertEquals(listOf("1"),snapshot.additions(previous.owners.keys))
+        assertEquals(1,stable.samples.single().mark?.level)
     }
 }

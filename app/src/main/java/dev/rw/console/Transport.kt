@@ -151,8 +151,8 @@ internal class NotificationGateway(
                 UserFilter(start=start,desc=false).query(ALERT_PAGE_SIZE)
             }
             AlertSource.DEVICES -> {
-                require(calls<ALERT_DEVICE_PAGES)
-                alertDeviceQuery(calls*ALERT_DEVICE_PAGE_SIZE)
+                require(calls<ALERT_DEVICE_REQUESTS)
+                alertDeviceQuery((calls%ALERT_DEVICE_PAGES)*ALERT_DEVICE_PAGE_SIZE)
             }
             else -> {
                 require(calls==0)

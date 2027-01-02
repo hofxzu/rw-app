@@ -22,6 +22,10 @@ internal enum class AlertSource(val path:String,val scope:String) {
 internal const val ALERT_DEVICE_PAGE_SIZE=500
 internal const val ALERT_DEVICE_PAGES=8
 internal const val ALERT_DEVICE_LIMIT=ALERT_DEVICE_PAGE_SIZE*ALERT_DEVICE_PAGES
+// The list API has no snapshot token. A scan walks it twice and keeps only
+// an identical normalized membership, so the request bound is doubled.
+internal const val ALERT_DEVICE_PASSES=2
+internal const val ALERT_DEVICE_REQUESTS=ALERT_DEVICE_PAGES*ALERT_DEVICE_PASSES
 
 // The pair is unique in both supported editions. Never send a device or
 // user identifier in a query or depend on the edition-specific LIKE filter.

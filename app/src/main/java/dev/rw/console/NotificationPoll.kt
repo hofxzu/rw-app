@@ -168,17 +168,36 @@ private class AlertScan(
                 read(AlertSource.DEVICES) { api.get("hwid/devices",alertDeviceQuery(0)).obj() }
             return
         }
-        val pages=DevicePages(settings.targets)
-        repeat(ALERT_DEVICE_PAGES) { index ->
-            read(AlertSource.DEVICES) {
-                val query=alertDeviceQuery(index*ALERT_DEVICE_PAGE_SIZE)
-                pages.append(api.get("hwid/devices",query).obj())
-            } ?: return
-            if(pages.oversized) {
-                oversized=true
-                return
+        var first:DevicePages?=null
+        for(pass in 0 until ALERT_DEVICE_PASSES) {
+            val pages=DevicePages(settings.targets)
+            var complete=false
+            for(index in 0 until ALERT_DEVICE_PAGES) {
+                read(AlertSource.DEVICES) {
+                    val query=alertDeviceQuery(index*ALERT_DEVICE_PAGE_SIZE)
+                    pages.append(api.get("hwid/devices",query).obj())
+                } ?: return
+                if(pages.oversized) {
+                    oversized=true
+                    return
+                }
+                if(pages.complete) {
+                    complete=true
+                    break
+                }
             }
-            if(pages.complete) {
+            if(!complete)return
+            val previous=first
+            if(previous==null) {
+                first=pages
+            } else {
+                // Equal total does not freeze offset pages. Publish only two
+                // complete passes with an identical normalized membership;
+                // this rejects a mix of two states without a server snapshot.
+                if(previous.membership()!=pages.membership()) {
+                    incomplete+=AlertSource.DEVICES
+                    return
+                }
                 val snapshot=pages.snapshot()
                 if(trackNew)devices=snapshot
                 val counts=snapshot.owners.values.groupingBy { it }.eachCount()

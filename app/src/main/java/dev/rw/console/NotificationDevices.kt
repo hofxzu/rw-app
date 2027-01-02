@@ -46,9 +46,16 @@ internal class DevicePages(private val targets:AlertTargets) {
         }
     }
 
+    // Order-independent normalized membership. Duplicate rows were already
+    // rejected during append(), and the selected owners are derived from it.
+    fun membership():Set<String> {
+        check(complete && !oversized)
+        return seen.toSet()
+    }
+
     fun snapshot():AlertDevices {
         check(complete && !oversized)
-        return AlertDevices(owners)
+        return AlertDevices(owners.toMap())
     }
 }
 
