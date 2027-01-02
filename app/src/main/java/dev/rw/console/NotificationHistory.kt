@@ -200,11 +200,15 @@ internal class NotificationHistory private constructor(private val db:SQLiteData
 
     fun record(
         poll:AlertPoll,posted:Map<AlertTopic,String?> = emptyMap(),now:Long=System.currentTimeMillis(),
-        receiptAt:Long=now,checkActive:()->Unit
+        receiptAt:Long=now,accessDenied:Boolean=poll.denied.isNotEmpty(),checkActive:()->Unit
     ):List<AlertBatch> {
         db.beginTransaction()
         try {
             val batches=pending(posted,receiptAt)
+            // A failed access warning is obsolete once the last denied
+            // route is restored. Reconcile successful receipts first.
+            if(!accessDenied && batches.remove(AlertTopic.ACCESS)!=null)
+                db.delete("pending","topic=?",arrayOf(AlertTopic.ACCESS.channel))
             recent(now)
             val changes=mutableMapOf<AlertTopic,AlertChanges>()
             fun add(topic:AlertTopic,level:Int,id:String) {

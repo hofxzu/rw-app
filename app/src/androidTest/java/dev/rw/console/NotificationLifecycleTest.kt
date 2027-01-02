@@ -242,11 +242,38 @@ class NotificationLifecycleTest {
         time+=120_000L
         manager.check(manual=true)?.join()
         assertTrue(manager.denied.isEmpty())
-        assertEquals(2,posted.size) // first successful observation after re-enabling is silent
+        assertEquals(2,attempts.size) // first successful observation after re-enabling is silent
+        assertEquals(AlertTopic.TRAFFIC,posted.single().first.topic)
+        assertEquals(2,checkNotNull(manager.history(account)).size)
         online=true
         tick()
         assertEquals(AlertTopic.NODES,posted.last().first.topic)
         assertEquals(mapOf(0 to 1),posted.last().first.counts)
+    }
+
+    @Test fun failedScopeWarningStaysQueuedOnlyWhileAccessIsDenied()=exercise {
+        enable(setOf(AlertTopic.ACCESS,AlertTopic.NODES,AlertTopic.TRAFFIC))
+        forbidden=setOf("users")
+        publish={false}
+        tick()
+        assertEquals(AlertTopic.ACCESS,attempts.single().topic)
+        assertEquals(1,pending())
+        tick()
+        assertEquals(2,attempts.size)
+        assertEquals(attempts.first().action,attempts.last().action)
+        assertTrue(attempts.last().retry)
+        publish={true}
+        forbidden=emptySet()
+        time+=120_000L
+        manager.check(manual=true)?.join()
+        assertTrue(manager.denied.isEmpty())
+        assertEquals(0,pending())
+        assertTrue(posted.isEmpty())
+        assertTrue(checkNotNull(manager.history(account)).isEmpty())
+        forbidden=setOf("users")
+        tick()
+        assertEquals(AlertTopic.ACCESS,posted.single().first.topic)
+        assertNotEquals(attempts.first().action,posted.single().second)
     }
 
     @Test fun addingAForbiddenSourceAfterConsentReportsOnceAndKeepsTheOldRead()=exercise {

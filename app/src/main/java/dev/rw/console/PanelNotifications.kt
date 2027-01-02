@@ -342,7 +342,7 @@ internal class PanelNotifications(
     private fun applySettings(next:AlertSettings) {
         val reset=next.resetSince(settings)
         settings=next
-        denied=denied.intersect(next.sources)
+        updateDenied(denied.intersect(next.sources))
         incomplete=incomplete.intersect(next.sources)
         if(AlertSource.DEVICES !in next.sources)oversized=false
         if(AlertSource.USERS !in next.sources)more=false
@@ -352,6 +352,11 @@ internal class PanelNotifications(
             resetTopics=resetTopics+reset
         }
         if(!save())stop(Fault.STORAGE) else refresh()
+    }
+
+    private fun updateDenied(next:Set<AlertSource>) {
+        if(denied.isNotEmpty() && next.isEmpty())dismiss(AlertTopic.ACCESS)
+        denied=next
     }
 
     fun refresh() {
@@ -584,13 +589,15 @@ internal class PanelNotifications(
                             vault.sealTargets(id,options.targets) else encryptedTargets
                         NotificationHistory(file,id.owner,secrets.historyKeys).use { history ->
                             history.forget(options.topics.filterTo(mutableSetOf()) { it.missingSource(result.denied) })
-                            history.record(result,posted,now,receiptAt) { context.ensureActive() } to selection
+                            history.record(result,posted,now,receiptAt,accessDenied=nextDenied.isNotEmpty()) {
+                                context.ensureActive()
+                            } to selection
                         }
                     }
                     verify(id)
                     encryptedTargets=selection
                     val permissionsChanged=nextDenied!=denied
-                    denied=nextDenied
+                    updateDenied(nextDenied)
                     incomplete=result.incomplete
                     if(result.oversized || AlertSource.DEVICES in result.succeeded)oversized=result.oversized
                     failures=if(result.fault==Fault.RATE_LIMIT || validated && result.contactFailed)

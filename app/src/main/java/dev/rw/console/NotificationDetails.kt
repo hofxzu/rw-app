@@ -93,16 +93,20 @@ import java.time.ZoneId
 @Composable internal fun NotificationLog(alerts:PanelNotifications,account:AlertAccount,close:()->Unit) {
     var rows by remember { mutableStateOf<List<DeliveredAlert>?>(null) }
     var failed by remember { mutableStateOf(false) }
+    var clearFailed by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<AlertTopic?>(null) }
     var confirm by remember { mutableStateOf(false) }
     var clearing by remember { mutableStateOf(false) }
     val scope=rememberCoroutineScope()
     val zone=ZoneId.systemDefault()
-    LaunchedEffect(account,alerts.historyVersion,clearing) {
+    LaunchedEffect(account,alerts.historyVersion) {
         if(!clearing) {
-            rows=alerts.history(account)
-            failed=rows==null
-            if(rows.orEmpty().none { it.topic==selected })selected=null
+            val entries=alerts.history(account)
+            if(!clearing) {
+                rows=entries
+                failed=entries==null
+                if(entries.orEmpty().none { it.topic==selected })selected=null
+            }
         }
     }
     BackHandler(onBack=close)
@@ -118,6 +122,8 @@ import java.time.ZoneId
             TextButton(onClick=close,modifier=Modifier.testTag("notify-log-back")) {
                 Text(tr("К настройкам","Back to settings"))
             }
+            if(clearFailed)Small(tr("Не удалось очистить историю. Повторите попытку.",
+                "Could not clear history. Try again."),color=palette.error)
             when {
                 failed -> Small(tr("Не удалось открыть журнал.","Could not open history."),color=palette.error)
                 rows==null || clearing -> Small(tr("Загрузка…","Loading…"))
@@ -157,10 +163,14 @@ import java.time.ZoneId
         confirmButton={TextButton(onClick={
             confirm=false
             clearing=true
+            clearFailed=false
             scope.launch {
-                rows=alerts.history(account,clear=true)
-                failed=rows==null
-                selected=null
+                val updated=alerts.history(account,clear=true)
+                clearFailed=updated==null
+                if(updated!=null) {
+                    rows=updated
+                    selected=null
+                }
                 clearing=false
             }
         },modifier=Modifier.testTag("notify-log-confirm")) { Text(tr("Очистить","Clear"),color=palette.error) }},

@@ -190,7 +190,8 @@ private class AlertScan(
         read(AlertSource.BILLING) {
             api.billingNodes().rows.mapNotNull { it.billingSample(settings,now) }
         }?.let { samples+=it }
-        if(settings.topics.any { it.source==AlertSource.USERS } || selected(AlertSource.DEVICES))users()
+        if(selected(AlertSource.USERS) &&
+            (settings.topics.any { it.source==AlertSource.USERS } || selected(AlertSource.DEVICES)))users()
         deviceSamples()
         if(succeeded.isEmpty() && denied.isNotEmpty() && fault==null)throw Problem(Fault.FORBIDDEN)
         if(AlertTopic.ACCESS in settings.topics) {
