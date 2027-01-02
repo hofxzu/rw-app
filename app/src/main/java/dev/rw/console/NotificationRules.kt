@@ -2,6 +2,8 @@ package dev.rw.console
 
 import kotlinx.serialization.json.*
 import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.UUID
@@ -136,8 +138,9 @@ internal data class AlertSettings(
 }
 
 // One observation per entity and category. Unknown is distinct from a
-// measured zero. The optional value extends the 1.2.0 encrypted mark.
-internal data class AlertMark(val level:Int,val period:Long=0,val value:Long=0)
+// measured zero. The optional trailing value and configured reset day extend
+// the 1.2.0 encrypted mark; old marks without resetDay keep zero.
+internal data class AlertMark(val level:Int,val period:Long=0,val value:Long=0,val resetDay:Int=0)
 internal const val UNKNOWN_LEVEL=-1
 private const val LOAD_BAND=-2
 
@@ -163,6 +166,18 @@ internal data class AlertSample(
     private fun AlertMark.significantDrop(previous:AlertMark)=
         previous.value>0L && value<=(previous.value-1)/2
 
+    // Changing trafficResetDay recalculates the period month without any
+    // counter reset. It can move the anchor at most one month back while the
+    // calendar itself moves forward; anything further is a clock rollback.
+    private fun AlertMark.resetDayChanged(previous:AlertMark)=
+        resetDay!=0 && previous.resetDay!=0 && resetDay!=previous.resetDay
+
+    private fun AlertMark.oneMonthBack(previous:AlertMark):Boolean {
+        if(period<=0L || previous.period<=0L)return false
+        val moved=YearMonth.from(LocalDate.ofEpochDay(period))
+        return moved.plusMonths(1)==YearMonth.from(LocalDate.ofEpochDay(previous.period))
+    }
+
     fun updated(previous:AlertMark?):AlertMark? {
         if(connecting)return previous
         val next=mark ?: return null
@@ -182,7 +197,22 @@ internal data class AlertSample(
                 else -> next
             }
             AlertTopic.NODE_TRAFFIC -> when {
-                next.period<previous.period -> previous
+                next.period==0L -> if(previous.period==0L)next else previous
+                previous.period==0L -> next
+                next.period<previous.period -> when {
+                    // A reset-day change recalculated the anchor; a legacy
+                    // mark without the day is migrated by the same bound.
+                    next.resetDayChanged(previous) && next.oneMonthBack(previous) -> next
+                    previous.resetDay==0 && next.resetDay!=0 && next.oneMonthBack(previous) -> next
+                    // A smaller period with the same schedule is a clock rollback.
+                    else -> previous
+                }
+                // A reset-day change that moves the anchor forward is not a
+                // scheduled counter reset either. Keep the reached level.
+                next.resetDayChanged(previous) && next.period>previous.period -> when {
+                    next.value==0L || next.significantDrop(previous) -> next
+                    else -> next.copy(level=maxOf(previous.level,next.level),value=maxOf(previous.value,next.value))
+                }
                 // Nodes lack a last-reset timestamp. Require actual zero or a
                 // drop across the scheduled boundary or below half of the
                 // previous actual value, never just a new date or small noise.
@@ -207,8 +237,10 @@ internal data class AlertSample(
                 val renewed=previous.level==2 && next.period>previous.period
                 next.level.takeIf { it>0 && (it>previous.level || renewed) }
             }
-            AlertTopic.TRAFFIC,AlertTopic.NODE_TRAFFIC -> {
-                val reset=if(topic==AlertTopic.NODE_TRAFFIC)next.counterReset(previous) else next.period>previous.period
+            AlertTopic.TRAFFIC, AlertTopic.NODE_TRAFFIC -> {
+                val reset=if(topic==AlertTopic.NODE_TRAFFIC)
+                    next.counterReset(previous) && !next.resetDayChanged(previous)
+                else next.period>previous.period
                 next.level.takeIf { it>0 && (it>previous.level || reset) }
             }
             AlertTopic.BILLING -> next.level.takeIf { it>0 && (it>previous.level || next.period!=previous.period) }
@@ -283,13 +315,14 @@ private fun JsonObject.nodeTraffic(id:String,settings:AlertSettings,now:Instant)
         else -> (get("trafficResetDay") as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
     }
     val today=now.atOffset(ZoneOffset.UTC).toLocalDate()
-    val resetDay=day?.takeIf { it in 1..31 }?.coerceAtMost(today.lengthOfMonth())
+    val configured=day?.takeIf { it in 1..31 }
+    val resetDay=configured?.coerceAtMost(today.lengthOfMonth())
     val period=if(resetDay!=null) {
         val month=if(today.dayOfMonth>=resetDay)today else today.minusMonths(1)
         month.withDayOfMonth(1).toEpochDay()
     } else 0L
-    return empty.copy(mark=AlertMark(trafficLevel(used,limit,settings.nodePercentages+100),period,used),
-        onResetDay=resetDay==today.dayOfMonth)
+    return empty.copy(mark=AlertMark(trafficLevel(used,limit,settings.nodePercentages+100),
+        period,used,configured ?: 0),onResetDay=resetDay==today.dayOfMonth)
 }
 
 internal fun JsonObject.nodeSamples(settings:AlertSettings,now:Instant):List<AlertSample> = buildList {

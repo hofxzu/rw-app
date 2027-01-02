@@ -119,8 +119,13 @@ internal class NotificationHistory private constructor(private val db:SQLiteData
             while(it.moveToNext()) {
                 val id=it.getString(0)
                 val mark=unseal(id,it.getBlob(1))
-                require(mark.remaining()==12 || mark.remaining()==20)
-                put(id,AlertMark(mark.int,mark.long,if(mark.hasRemaining())mark.long else 0))
+                require(mark.remaining()==12 || mark.remaining()==20 || mark.remaining()==24)
+                val level=mark.int
+                val period=mark.long
+                val value=if(mark.hasRemaining())mark.long else 0
+                val resetDay=if(mark.hasRemaining())mark.int else 0
+                require(resetDay in 0..31)
+                put(id,AlertMark(level,period,value,resetDay))
             }
         }
     }
@@ -277,7 +282,10 @@ internal class NotificationHistory private constructor(private val db:SQLiteData
                     } else if(previous==next) {
                         db.execSQL("UPDATE marks SET scan=? WHERE id=?",arrayOf<Any>(scan,id))
                     } else {
-                        val mark=ByteBuffer.allocate(20).putInt(next.level).putLong(next.period).putLong(next.value)
+                        val mark=if(next.resetDay==0)
+                            ByteBuffer.allocate(20).putInt(next.level).putLong(next.period).putLong(next.value)
+                        else ByteBuffer.allocate(24).putInt(next.level).putLong(next.period)
+                            .putLong(next.value).putInt(next.resetDay)
                         db.execSQL("INSERT OR REPLACE INTO marks VALUES(?,?,?,?)",
                             arrayOf<Any>(id,sample.topic.channel,seal(id,mark),scan))
                     }

@@ -18,7 +18,9 @@ import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import java.time.LocalDate
 
 internal fun notificationToken(id:Long):String {
     val uuid=UUID(0,id)
@@ -404,6 +406,98 @@ class NotificationLifecycleTest {
         assertEquals(before,calls.get())
         assertFalse(manager.settings.enabled)
         assertEquals(Fault.STORAGE,manager.fault)
+    }
+
+    @Test fun coldStartDisableBeforeRestoreDropsBothTargetedTopicGroups()=exercise {
+        val other=UUID(0,7).toString()
+        val targets=AlertTargets(nodes=setOf(other),users=setOf("42"))
+        val selected=options.copy(topics=setOf(AlertTopic.NODES,AlertTopic.TRAFFIC,AlertTopic.PANEL),targets=targets)
+        manager.attach(account)
+        manager.configure(account,selected.copy(enabled=false))
+        manager.enable(account,secondary,true)
+        idle()
+        assertNotNull(preferences.getString("targets",null))
+        restart()
+        assertTrue(manager.loadingTargets)
+        assertEquals(AlertTargets(),manager.settings.targets)
+        manager.disable()
+        assertEquals(AlertTargets(),manager.settings.targets)
+        assertEquals(setOf(AlertTopic.PANEL),manager.settings.topics)
+        assertFalse(manager.loadingTargets)
+        erased()
+        assertFalse(AlertTopic.NODES in manager.settings.topics)
+        assertFalse(AlertTopic.TRAFFIC in manager.settings.topics)
+    }
+
+    @Test fun restoredKnownFiltersAreStillHonoredWhenDisabling()=exercise {
+        val other=UUID(0,7).toString()
+        val selected=options.copy(
+            topics=setOf(AlertTopic.NODES,AlertTopic.TRAFFIC,AlertTopic.PANEL),
+            targets=AlertTargets(nodes=setOf(other))
+        )
+        manager.attach(account)
+        manager.configure(account,selected.copy(enabled=false))
+        manager.enable(account,secondary,true)
+        idle()
+        restart()
+        idle()
+        assertFalse(manager.loadingTargets)
+        assertEquals(selected,manager.settings)
+        manager.disable()
+        assertEquals(AlertTargets(),manager.settings.targets)
+        assertEquals(setOf(AlertTopic.TRAFFIC,AlertTopic.PANEL),manager.settings.topics)
+        erased()
+    }
+
+    @Test fun twentyByteNodeTrafficMarkMigratesAndStoresResetDay()=exercise {
+        withContext(Dispatchers.IO) {
+            val file=File(context.noBackupFilesDir,"legacy-node.db")
+            val keys=ByteArray(AlertSecrets.KEY_BYTES) { it.toByte() }
+            val node="00000000-0000-4000-8000-000000000002"
+            val hash=MessageDigest.getInstance("SHA-256")
+            hash.update(keys,0,32)
+            val key=Base64.getEncoder().encodeToString(hash.digest("node_traffic/$node".encodeToByteArray()))
+            val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE,SecretKeySpec(keys,32,32,"AES"))
+            cipher.updateAAD(key.encodeToByteArray())
+            val mark=cipher.iv+cipher.doFinal(ByteBuffer.allocate(20).putInt(80)
+                .putLong(LocalDate.of(2028,3,1).toEpochDay()).putLong(90).array())
+            SQLiteDatabase.openOrCreateDatabase(file,null).use { db ->
+                db.execSQL("CREATE TABLE progress(owner TEXT, start INTEGER, users INTEGER, nodes INTEGER)")
+                db.execSQL("CREATE TABLE marks(id TEXT PRIMARY KEY, topic TEXT, mark BLOB, scan INTEGER)")
+                db.execSQL("INSERT INTO progress VALUES('fixture',0,1,1)")
+                db.execSQL("INSERT INTO marks VALUES(?, 'node_traffic', ?, 1)",arrayOf<Any>(key,mark))
+            }
+            val at=Instant.parse("2028-03-05T10:00:00Z").toEpochMilli()
+            val row=buildJsonObject {
+                put("uuid",node);put("name","Fixture");put("isConnected",true);put("isDisabled",false)
+                put("isConnecting",false);put("usersOnline",1);put("xrayUptime",1200)
+                put("isTrafficTrackingActive",true);put("trafficUsedBytes",90);put("trafficLimitBytes",100)
+                put("trafficResetDay",20);put("lastStatusChange","2028-01-01T00:00:00Z")
+            }
+            val settings=AlertSettings(enabled=true,topics=setOf(AlertTopic.NODE_TRAFFIC))
+            val sample=row.nodeSamples(settings,Instant.ofEpochMilli(at)).single()
+            NotificationHistory(file,"fixture",keys).use { history ->
+                assertTrue(history.record(AlertPoll(listOf(sample),0,true,null),now=at) {}.isEmpty())
+                // The next scan reads the extended mark and must not re-arm.
+                assertTrue(history.record(AlertPoll(listOf(sample),0,true,null),now=at+1) {}.isEmpty())
+            }
+            SQLiteDatabase.openDatabase(file.path,null,SQLiteDatabase.OPEN_READWRITE).use { db ->
+                val blob=db.rawQuery("SELECT mark FROM marks WHERE topic='node_traffic'",null).use {
+                    check(it.moveToFirst());it.getBlob(0)
+                }
+                val decrypt=Cipher.getInstance("AES/GCM/NoPadding")
+                decrypt.init(Cipher.DECRYPT_MODE,SecretKeySpec(keys,32,32,"AES"),GCMParameterSpec(128,blob,0,12))
+                decrypt.updateAAD(key.encodeToByteArray())
+                val stored=ByteBuffer.wrap(decrypt.doFinal(blob,12,blob.size-12))
+                assertEquals(24,stored.remaining())
+                assertEquals(80,stored.int)
+                assertEquals(LocalDate.of(2028,2,1).toEpochDay(),stored.long)
+                assertEquals(90L,stored.long)
+                assertEquals(20,stored.int)
+            }
+            assertTrue(SQLiteDatabase.deleteDatabase(file))
+        }
     }
 
     @Test fun legacyPreferencesPreserveOnlyTheChosenTopicsAndExistingBaseline()=exercise {

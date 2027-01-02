@@ -47,6 +47,7 @@ internal class PanelNotifications(
     private var resetTopics=emptySet<AlertTopic>()
     private var targetLoad:Job?=null
     private var encryptedTargets:String?=null
+    private var targetsPending=false
     private var approved=emptySet<AlertSource>()
 
     var settings by mutableStateOf(AlertSettings())
@@ -124,13 +125,19 @@ internal class PanelNotifications(
                     encryptedTargets=prefs.getString("targets",null)
                     encryptedTargets?.let { encoded ->
                         loadingTargets=true
+                        targetsPending=true
                         targetLoad=scope.launch {
                             try {
                                 val targets=withContext(alertDisk) { vault.openTargets(id,encoded) }
                                 if(binding===id)settings=settings.copy(targets=targets)
                             } catch(e:CancellationException) { throw e }
                             catch(_:Exception) { if(binding===id)stop(Fault.STORAGE) }
-                            finally { if(binding===id)loadingTargets=false }
+                            finally {
+                                if(binding===id) {
+                                    loadingTargets=false
+                                    targetsPending=false
+                                }
+                            }
                         }
                     }
                 }
@@ -206,9 +213,11 @@ internal class PanelNotifications(
     // Keep only an account-bound error for a rejected key, never its credentials.
     private fun stop(reason:Fault?=null,keepChoices:Boolean=false,keepDraft:Boolean=false) {
         cancelCheck()
+        val pendingTargets=targetsPending
         targetLoad?.cancel()
         targetLoad=null
         loadingTargets=false
+        targetsPending=false
         encryptedTargets=null
         approved=emptySet()
         val previous=binding
@@ -235,9 +244,12 @@ internal class PanelNotifications(
             !keepChoices -> AlertSettings()
             keepDraft && uiSession!=null -> settings.copy(enabled=false)
             // Erasing a filter must never silently turn a targeted opt-in
-            // into a subscription to events for the entire panel.
+            // into a subscription to events for the entire panel. If the
+            // stored filters were not restored yet, drop both groups.
             else -> settings.copy(enabled=false,targets=AlertTargets(),topics=settings.topics.filterNot {
-                it.forNode && settings.targets.nodes.isNotEmpty() || it.forUser && settings.targets.users.isNotEmpty()
+                if(pendingTargets) it.forNode || it.forUser
+                else it.forNode && settings.targets.nodes.isNotEmpty() ||
+                    it.forUser && settings.targets.users.isNotEmpty()
             }.toSet())
         }
         erase()

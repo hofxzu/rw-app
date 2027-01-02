@@ -5,6 +5,7 @@ import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 
 class NotificationTransitionsTest {
@@ -91,6 +92,77 @@ class NotificationTransitionsTest {
         assertNull(use(119,leapDay.plusSeconds(7*86400L)))
         assertNull(use(75,leapDay.plusSeconds(8*86400L)))
         assertNull(use(100,leapDay.plusSeconds(9*86400L)))
+    }
+
+    @Test fun resetDayChangesRecalculatePeriodInBothDirectionsWithoutDuplicates() {
+        val at=Instant.parse("2028-03-05T10:00:00Z")
+        fun use(used:Long,day:Int,time:Instant=at)=sample(AlertTopic.NODE_TRAFFIC,
+            node(used=used).withFields("trafficResetDay" to JsonPrimitive(day)),time)
+        assertNull(use(85,1))
+        assertNull(use(90,1))
+        assertNull(use(90,20)) // Anchor moves back to February without a reset.
+        assertNull(use(90,20))
+        assertEquals(100,use(100,20))
+        assertNull(use(100,20))
+        assertNull(use(100,1)) // Moving forward is not a scheduled reset either.
+        assertNull(use(100,1))
+        marks.clear()
+        assertNull(use(50,1))
+        assertNull(use(50,20))
+        assertEquals(80,use(85,20))
+        marks.clear()
+        assertNull(use(50,20))
+        assertNull(use(50,1))
+        assertEquals(80,use(85,1))
+    }
+
+    @Test fun resetDayChangeNeverEmitsAScheduledReset() {
+        val at=Instant.parse("2028-03-05T10:00:00Z")
+        val feb=LocalDate.of(2028,2,1).toEpochDay()
+        val mar=LocalDate.of(2028,3,1).toEpochDay()
+        val key=AlertTopic.NODE_TRAFFIC to id
+        fun use(used:Long,day:Int)=sample(AlertTopic.NODE_TRAFFIC,
+            node(used=used).withFields("trafficResetDay" to JsonPrimitive(day)),at)
+        marks[key]=AlertMark(100,feb,200,20)
+        assertNull(use(90,1)) // A forward anchor move is not a reset.
+        assertEquals(100,use(160,1))
+        marks[key]=AlertMark(100,mar,200,1)
+        assertNull(use(90,20)) // A backward anchor move is not a reset either.
+        assertEquals(feb,marks[key]?.period)
+        assertEquals(100,use(160,20))
+    }
+
+    @Test fun legacyMarksWithoutResetDayMigrateAndKeepRollbackGuard() {
+        val mar=LocalDate.of(2028,3,1).toEpochDay()
+        val feb=LocalDate.of(2028,2,1).toEpochDay()
+        val key=AlertTopic.NODE_TRAFFIC to id
+        fun use(used:Long,day:Int,time:Instant=Instant.parse("2028-03-05T10:00:00Z"))=
+            sample(AlertTopic.NODE_TRAFFIC,node(used=used).withFields("trafficResetDay" to JsonPrimitive(day)),time)
+        marks[key]=AlertMark(80,mar,90) // Old 12/20-byte mark has resetDay zero.
+        assertNull(use(90,20))
+        assertEquals(20,marks[key]?.resetDay)
+        assertEquals(feb,marks[key]?.period)
+        assertEquals(100,use(100,20))
+        marks[key]=AlertMark(80,mar,90)
+        assertEquals(100,use(100,1))
+        assertEquals(1,marks[key]?.resetDay)
+        marks[key]=AlertMark(80,mar,90)
+        assertNull(use(50,20,Instant.parse("2028-01-05T10:00:00Z")))
+        assertEquals(mar,marks[key]?.period)
+    }
+
+    @Test fun nodeResetDayDoesNotReopenThresholdsOnClockRollback() {
+        val mar=LocalDate.of(2028,3,1).toEpochDay()
+        val key=AlertTopic.NODE_TRAFFIC to id
+        fun use(used:Long,day:Int,time:Instant)=sample(AlertTopic.NODE_TRAFFIC,
+            node(used=used).withFields("trafficResetDay" to JsonPrimitive(day)),time)
+        marks[key]=AlertMark(80,mar,90,1)
+        assertNull(use(50,1,Instant.parse("2028-02-25T10:00:00Z")))
+        assertEquals(AlertMark(80,mar,90,1),marks[key])
+        marks[key]=AlertMark(80,mar,90,1)
+        assertNull(use(50,20,Instant.parse("2028-01-05T10:00:00Z")))
+        assertEquals(AlertMark(80,mar,90,1),marks[key])
+        assertEquals(100,use(110,1,Instant.parse("2028-03-05T10:01:00Z")))
     }
 
     @Test fun nonzeroManualNodeCounterResetRearmsOnlyAfterASignificantDrop() {
