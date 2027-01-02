@@ -182,7 +182,7 @@ import java.time.Instant
         } }
         item { SettingsPanel {
             Heading(tr("События","Events"))
-            for(topic in AlertTopic.entries) {
+            for(topic in legacyTopics) {
                 val active=topic in settings.topics
                 SectionRule()
                 AlertSwitch(topic.title.show(),"notify-${topic.channel}",active) { checked ->
@@ -207,6 +207,7 @@ import java.time.Instant
                             if(next.isNotEmpty())alerts.configure(account,settings.copy(percentages=next))
                         }
                     }
+                    else -> Unit
                 }
             }
             if(settings.topics.isEmpty())Small(tr("Выберите события, чтобы возобновить проверки.",

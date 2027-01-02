@@ -1,18 +1,41 @@
 package dev.rw.console
 
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.*
 import java.time.Instant
+import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 
-internal enum class AlertTopic(val channel:String,val title:Label) {
-    NODES("node_status",Label("Доступность нод","Node availability")),
-    EXPIRY("subscription_expiry",Label("Срок подписки","Subscription expiry")),
-    TRAFFIC("traffic_usage",Label("Расход трафика","Traffic usage"))
+internal enum class AlertTopic(val channel:String,val title:Label,val source:AlertSource?=null) {
+    NODES("node_status",Label("Доступность нод","Node availability"),AlertSource.NODES),
+    EXPIRY("subscription_expiry",Label("Срок подписки","Subscription expiry"),AlertSource.USERS),
+    TRAFFIC("traffic_usage",Label("Расход трафика","Traffic usage"),AlertSource.USERS),
+    PANEL("panel_status",Label("Доступность панели","Panel availability")),
+    ACCESS("monitor_access",Label("Доступ фонового токена","Background token access")),
+    NODE_TRAFFIC("node_traffic",Label("Лимит трафика нод","Node traffic limit"),AlertSource.NODES),
+    LOAD("node_online_users",Label("Пользователи на ноде","Online users per node"),AlertSource.NODES),
+    XRAY("xray_restart",Label("Перезапуск Xray","Xray restart"),AlertSource.NODES),
+    BILLING("vps_billing",Label("Оплата VPS","VPS billing"),AlertSource.BILLING),
+    FIRST_CONNECTION("first_connection",Label("Первое подключение","First connection"),AlertSource.USERS),
+    NEW_DEVICE("new_device",Label("Новое устройство HWID","New HWID device"),AlertSource.DEVICES),
+    DEVICE_LIMIT("device_limit",Label("Лимит устройств HWID","HWID device limit"),AlertSource.DEVICES)
+}
+
+internal val legacyTopics=setOf(AlertTopic.NODES,AlertTopic.EXPIRY,AlertTopic.TRAFFIC)
+internal val AlertTopic.forNode get()=source==AlertSource.NODES || this==AlertTopic.BILLING
+internal val AlertTopic.forUser get()=source==AlertSource.USERS || source==AlertSource.DEVICES
+
+internal const val ALERT_SELECTION_LIMIT=100
+internal fun validAlertUser(value:String)=value.toLongOrNull()?.let { it in 1..9007199254740991L && it.toString()==value }==true
+
+internal data class AlertTargets(val nodes:Set<String> = emptySet(),val users:Set<String> = emptySet()) {
+    init {
+        require(nodes.size<=ALERT_SELECTION_LIMIT && nodes.all { uuidPattern.matches(it) && it==it.lowercase() })
+        require(users.size<=ALERT_SELECTION_LIMIT && users.all(::validAlertUser))
+    }
+    fun node(uuid:String)=nodes.isEmpty() || uuid in nodes
+    fun user(id:String)=users.isEmpty() || id in users
+    override fun toString()="AlertTargets(redacted)"
 }
 
 internal data class AlertBatch(
@@ -28,7 +51,7 @@ internal class AlertChanges(private val topic:AlertTopic,pending:AlertBatch?=nul
     private var singleId:String?=null
 
     fun add(level:Int,id:String) {
-        singleId=if(counts.isEmpty())id else null
+        singleId=if(counts.isEmpty() && (topic.source==AlertSource.NODES || topic.forUser))id else null
         val count=counts[level] ?: 0
         if(count<Int.MAX_VALUE)counts[level]=count+1
     }
@@ -38,39 +61,92 @@ internal class AlertChanges(private val topic:AlertTopic,pending:AlertBatch?=nul
 
 internal data class AlertSettings(
     val enabled:Boolean=false,
-    val topics:Set<AlertTopic> = AlertTopic.entries.toSet(),
+    val topics:Set<AlertTopic> = legacyTopics,
     val minutes:Int=30,
     val days:Int=3,
-    val percentages:Set<Int> = setOf(80,100)
+    val percentages:Set<Int> = setOf(80,100),
+    val nodePercentages:Set<Int> = setOf(80),
+    val onlineLimit:Int=100,
+    val billingDays:Int=3,
+    val targets:AlertTargets=AlertTargets()
 ) {
     init {
-        require(minutes in intervals && days in warnings)
+        require(minutes in intervals && days in warnings && billingDays in warnings)
         require(percentages.isNotEmpty() && thresholds.containsAll(percentages))
+        require(nodeThresholds.containsAll(nodePercentages) && onlineLimit in 1..1_000_000)
+    }
+    // Panel/access checks share existing requests. Only a standalone monitor
+    // needs metadata. Squad overrides are fetched only for relevant users.
+    val sources:Set<AlertSource> get()=buildSet {
+        topics.mapNotNullTo(this) { it.source }
+        if(AlertTopic.DEVICE_LIMIT in topics) {
+            add(AlertSource.USERS)
+            add(AlertSource.HWID_SETTINGS)
+            add(AlertSource.SQUADS)
+        }
+        if(isEmpty() && topics.isNotEmpty())add(AlertSource.METADATA)
+    }
+    fun resetSince(old:AlertSettings):Set<AlertTopic> = buildSet {
+        addAll(old.topics-topics)
+        addAll(topics-old.topics)
+        if(days!=old.days)add(AlertTopic.EXPIRY)
+        if(percentages!=old.percentages)add(AlertTopic.TRAFFIC)
+        if(nodePercentages!=old.nodePercentages)add(AlertTopic.NODE_TRAFFIC)
+        if(onlineLimit!=old.onlineLimit)add(AlertTopic.LOAD)
+        if(billingDays!=old.billingDays)add(AlertTopic.BILLING)
+        if(targets.nodes!=old.targets.nodes)addAll(AlertTopic.entries.filter { it.forNode })
+        if(targets.users!=old.targets.users)addAll(AlertTopic.entries.filter { it.forUser })
     }
     companion object {
         val intervals=listOf(15,30,60,120)
         val warnings=listOf(1,3,7,14)
-        val thresholds=listOf(50,75,80,90,95,100)
+        val nodeThresholds=listOf(50,75,80,90,95)
+        val thresholds=nodeThresholds+100
     }
 }
 
-// One observation per entity and category. Unknown data produces no observation.
-// Disabled entities and unlimited plans explicitly end the previous baseline.
-internal data class AlertMark(val level:Int,val period:Long=0)
+// One observation per entity and category. Unknown is distinct from a
+// measured zero. The optional value extends the 1.2.0 encrypted mark.
+internal data class AlertMark(val level:Int,val period:Long=0,val value:Long=0)
+internal const val UNKNOWN_LEVEL=-1
+
+// One valid response is enough to confirm the panel is reachable. Both
+// directions of the load alarm need two samples outside the dead band.
+private fun AlertMark.confirm(previous:AlertMark?,panel:Boolean):AlertMark? {
+    if(previous==null)return takeUnless { level==UNKNOWN_LEVEL || panel && level!=0 }
+    if(level==UNKNOWN_LEVEL || level==previous.level)return previous.copy(value=0)
+    if(panel && level==0 || previous.value!=0L)return this
+    return previous.copy(value=1)
+}
+
 internal data class AlertSample(val topic:AlertTopic,val id:String,val mark:AlertMark?,val connecting:Boolean=false) {
     fun updated(previous:AlertMark?):AlertMark? {
         if(connecting)return previous
         val next=mark ?: return null
+        if(topic==AlertTopic.PANEL || topic==AlertTopic.LOAD)return next.confirm(previous,topic==AlertTopic.PANEL)
         if(previous==null)return next
         return when(topic) {
-            AlertTopic.NODES -> next
             // Temporary clock/status regressions must not re-arm the same term.
             AlertTopic.EXPIRY -> if(previous.period==next.period && previous.level>next.level)previous else next
-            AlertTopic.TRAFFIC -> when {
-                next.period==0L -> next.copy(period=previous.period)
-                next.period<previous.period -> previous // Stale data from before a confirmed reset.
+            AlertTopic.BILLING -> when {
+                next.value<previous.value -> previous
+                previous.period==next.period -> next.copy(level=maxOf(previous.level,next.level))
                 else -> next
             }
+            AlertTopic.TRAFFIC -> when {
+                next.period==0L -> next.copy(period=previous.period)
+                next.period<previous.period -> previous
+                else -> next
+            }
+            AlertTopic.NODE_TRAFFIC -> when {
+                next.period<previous.period -> previous
+                // Nodes lack a last-reset timestamp. Require actual zero or a
+                // drop across the scheduled boundary, never just a new date.
+                next.value==0L || next.period>previous.period && next.value<previous.value -> next
+                else -> next.copy(level=maxOf(previous.level,next.level),period=previous.period)
+            }
+            AlertTopic.FIRST_CONNECTION -> if(previous.level==1 || next.level==0)previous else next
+            else -> next
         }
     }
 
@@ -78,20 +154,25 @@ internal data class AlertSample(val topic:AlertTopic,val id:String,val mark:Aler
         val next=updated(previous) ?: return null
         if(previous==null)return null
         return when(topic) {
-            AlertTopic.NODES -> next.level.takeIf { it!=previous.level }
+            AlertTopic.NODES,AlertTopic.PANEL,AlertTopic.LOAD -> next.level.takeIf { it!=previous.level }
             AlertTopic.EXPIRY -> {
                 val renewed=previous.level==2 && next.period>previous.period
                 next.level.takeIf { it>0 && (it>previous.level || renewed) }
             }
-            AlertTopic.TRAFFIC -> {
+            AlertTopic.TRAFFIC,AlertTopic.NODE_TRAFFIC -> {
                 val reset=next.period>previous.period
                 next.level.takeIf { it>0 && (it>previous.level || reset) }
             }
+            AlertTopic.BILLING -> next.level.takeIf { it>0 && (it>previous.level || next.period!=previous.period) }
+            AlertTopic.XRAY -> 1.takeIf { next.period==previous.period && next.value in 1L until previous.value }
+            AlertTopic.FIRST_CONNECTION -> 1.takeIf { previous.level==0 && next.level==1 && next.period>=previous.period }
+            AlertTopic.DEVICE_LIMIT,AlertTopic.ACCESS -> 1.takeIf { previous.level==0 && next.level==1 }
+            AlertTopic.NEW_DEVICE -> null // Compared as a complete set in the history transaction.
         }
     }
 }
 
-private fun String.instantOrNull()=runCatching { Instant.parse(this).toEpochMilli() }.getOrNull()
+internal fun String.instantOrNull()=runCatching { Instant.parse(this).toEpochMilli() }.getOrNull()
 
 // Compare integers at the exact boundary, including limits near Long.MAX_VALUE.
 internal fun trafficLevel(used:Long,limit:Long,thresholds:Set<Int>):Int {
@@ -102,9 +183,19 @@ internal fun trafficLevel(used:Long,limit:Long,thresholds:Set<Int>):Int {
     }
 }
 
-private fun JsonObject.userSamples(settings:AlertSettings,now:Instant):List<AlertSample> = buildList {
+internal fun JsonObject.userSamples(settings:AlertSettings,now:Instant):List<AlertSample> = buildList {
     val id=required("id")
+    if(!settings.targets.user(id))return@buildList
     val disabled=text("status")=="DISABLED"
+    if(AlertTopic.FIRST_CONNECTION in settings.topics) {
+        // Only an explicit null establishes "never connected". A missing
+        // field, onlineAt or a last node is not evidence of a first login.
+        val first=child("userTraffic")["firstConnectedAt"]
+        val at=(first as? JsonPrimitive)?.takeIf { it.isString }?.content?.instantOrNull()
+        val observed=now.toEpochMilli()
+        if(first==JsonNull)add(AlertSample(AlertTopic.FIRST_CONNECTION,id,AlertMark(0,observed)))
+        else if(at!=null && at in 1..observed)add(AlertSample(AlertTopic.FIRST_CONNECTION,id,AlertMark(1,at)))
+    }
     if(AlertTopic.EXPIRY in settings.topics) {
         val end=text("expireAt").instantOrNull()
         if(disabled)add(AlertSample(AlertTopic.EXPIRY,id,null))
@@ -132,83 +223,69 @@ private fun JsonObject.userSamples(settings:AlertSettings,now:Instant):List<Aler
     }
 }
 
-private suspend fun Gateway.nodeSamples():List<AlertSample> {
-    val ids=hashSetOf<String>()
-    return get("nodes").arr().map { item ->
-        val node=item.obj().checkedNode()
-        val uuid=node.required("uuid").lowercase()
-        if(!ids.add(uuid) || listOf("isConnected","isDisabled","isConnecting").any {
-                (node[it] as? JsonPrimitive)?.isString!=false
-            })throw Problem(Fault.FORMAT)
-        val mark=when(node.nodeState) {
+private fun JsonObject.nodeTraffic(id:String,settings:AlertSettings,now:Instant):AlertSample {
+    val tracking=(get("isTrafficTrackingActive") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+    val limit=trafficBytes("trafficLimitBytes")
+    val used=trafficBytes("trafficUsedBytes")
+    val empty=AlertSample(AlertTopic.NODE_TRAFFIC,id,null)
+    if(nodeState=="DISABLED" || tracking==false || limit==0L || get("trafficLimitBytes")==JsonNull)return empty
+    if(tracking==null || limit==null || used==null)return empty.copy(connecting=true)
+    val day=when(get("trafficResetDay")) {
+        JsonNull -> 1
+        else -> (get("trafficResetDay") as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+    }
+    val period=if(day!=null && day in 1..31) {
+        val today=now.atOffset(ZoneOffset.UTC).toLocalDate()
+        val month=if(today.dayOfMonth>=minOf(day,today.lengthOfMonth()))today else today.minusMonths(1)
+        month.withDayOfMonth(1).toEpochDay()
+    } else 0L
+    return empty.copy(mark=AlertMark(trafficLevel(used,limit,settings.nodePercentages+100),period,used))
+}
+
+internal fun JsonObject.nodeSamples(settings:AlertSettings,now:Instant):List<AlertSample> = buildList {
+    val id=required("uuid").lowercase()
+    if(!settings.targets.node(id))return@buildList
+    val state=nodeState
+    if(AlertTopic.NODES in settings.topics) {
+        val mark=when(state) {
             "ONLINE" -> AlertMark(0)
             "OFFLINE" -> AlertMark(1)
-            "DISABLED" -> null
-            else -> return@map AlertSample(AlertTopic.NODES,uuid,null,connecting=true)
+            else -> null
         }
-        AlertSample(AlertTopic.NODES,uuid,mark)
+        add(AlertSample(AlertTopic.NODES,id,mark,connecting=state=="CONNECTING"))
+    }
+    if(AlertTopic.NODE_TRAFFIC in settings.topics)add(nodeTraffic(id,settings,now))
+    val uptime=trafficBytes("xrayUptime")?.takeIf { it>0 }
+    if(AlertTopic.LOAD in settings.topics) {
+        val online=trafficBytes("usersOnline")
+        val level=when {
+            // The panel returns zeros for both values when its hot cache is empty.
+            online==null || online==0L && uptime==null -> UNKNOWN_LEVEL
+            online>=settings.onlineLimit -> 1
+            online<=settings.onlineLimit*9L/10 -> 0
+            else -> UNKNOWN_LEVEL
+        }
+        add(AlertSample(AlertTopic.LOAD,id,if(state=="ONLINE")AlertMark(level) else null))
+    }
+    if(AlertTopic.XRAY in settings.topics) {
+        val epoch=when(this@nodeSamples["lastStatusChange"]) {
+            null,JsonNull -> 0L
+            else -> text("lastStatusChange").instantOrNull()
+        }
+        val mark=if(state=="ONLINE" && uptime!=null && epoch!=null)AlertMark(1,epoch,uptime) else null
+        add(AlertSample(AlertTopic.XRAY,id,mark))
     }
 }
 
-internal const val ALERT_PAGE_SIZE=100
-internal const val ALERT_PAGES=8
-
-internal val Fault.stopsMonitoring get()=this==Fault.UNAUTHORIZED || this==Fault.FORBIDDEN ||
-    this==Fault.SESSION_EXPIRED || this==Fault.ADMIN_RESTRICTED || this==Fault.TOKEN
-
-internal data class AlertPoll(
-    val samples:List<AlertSample>,
-    val nextStart:Int,
-    val usersComplete:Boolean,
-    val fault:Fault?
-)
-
-// No detail fan-out. Ascending ID keeps appends at the end. Only fully validated
-// pages advance the saved offset, even when a later page fails.
-internal suspend fun Gateway.pollAlerts(
-    settings:AlertSettings,start:Int,now:Instant,checkAccess:suspend ()->Unit={}
-):AlertPoll {
-    val samples=mutableListOf<AlertSample>()
-    var offset=start
-    var fault:Fault?=null
-    if(!settings.enabled)return AlertPoll(samples,start,false,null)
-    if(AlertTopic.NODES in settings.topics) {
-        checkAccess()
-        try {
-            samples+=nodeSamples()
-        } catch(e:Problem) {
-            if(e.fault !in setOf(Fault.FORMAT,Fault.MISSING))throw e
-            fault=e.fault
-        }
+internal fun JsonObject.billingSample(settings:AlertSettings,now:Instant):AlertSample? {
+    if(!settings.targets.node(text("nodeUuid").lowercase()))return null
+    val due=Instant.parse(required("nextBillingAt")).atOffset(ZoneOffset.UTC).toLocalDate()
+    val today=now.atOffset(ZoneOffset.UTC).toLocalDate()
+    val level=when {
+        due<today -> 2
+        due<=today.plusDays(settings.billingDays.toLong()) -> 1
+        else -> 0
     }
-    if(settings.topics.any { it!=AlertTopic.NODES }) {
-        var lastId=0L
-        try {
-            repeat(ALERT_PAGES) {
-                currentCoroutineContext().ensureActive()
-                checkAccess()
-                val page=users(UserFilter(desc=false,start=offset),ALERT_PAGE_SIZE)
-                val size=page.rows.size
-                if(size==0 && offset>0 && offset>=page.total) {
-                    // The list shrank since the last run. Restart without pruning.
-                    return AlertPoll(samples,0,false,fault)
-                }
-                if(size>ALERT_PAGE_SIZE || size>page.total-offset || size==0 && offset<page.total)
-                    throw Problem(Fault.FORMAT)
-                val batch=page.rows.flatMap { row ->
-                    val id=row.number("id")
-                    if(id<=lastId)throw Problem(Fault.FORMAT)
-                    lastId=id
-                    row.userSamples(settings,now)
-                }
-                samples+=batch
-                if(!page.hasNext)return AlertPoll(samples,0,true,fault)
-                offset=page.nextOffset()
-            }
-        } catch(e:Problem) {
-            if(e.fault.stopsMonitoring)throw e
-            fault=e.fault
-        }
-    }
-    return AlertPoll(samples,offset,false,fault)
+    val updated=text("updatedAt").instantOrNull() ?: return null
+    return AlertSample(AlertTopic.BILLING,required("uuid").lowercase(),AlertMark(level,due.toEpochDay(),updated))
 }

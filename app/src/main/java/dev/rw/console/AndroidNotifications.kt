@@ -14,6 +14,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -32,6 +34,37 @@ private const val ALERT_ID=0
 // the same notification slot proves that this update is already visible.
 internal fun <T:Any> AlertBatch.isVisibleRetry(tap:T,activeTap:(String,Int)->T?)=
     retry && activeTap(topic.channel,ALERT_ID)==tap
+
+// Only local labels and aggregate counts, shared with the encrypted log.
+internal fun AlertTopic.event(level:Int,days:Int?=null):Label=when(this) {
+    AlertTopic.NODES -> if(level==1)Label("Недоступны","Offline") else Label("Снова в сети","Back online")
+    AlertTopic.EXPIRY -> when {
+        level==2 -> Label("Истекли","Expired")
+        days!=null -> Label("Истекают в течение $days дн.","Expiring within $days d")
+        else -> Label("Скоро истекают","Expiring soon")
+    }
+    AlertTopic.TRAFFIC,AlertTopic.NODE_TRAFFIC -> if(level==100)Label("Лимит исчерпан","Limit reached")
+        else Label("Достигли $level%","Reached $level%")
+    AlertTopic.PANEL -> if(level==1)Label("Не удалось связаться с панелью дважды подряд","Could not reach the panel twice in a row")
+        else Label("Связь с панелью восстановлена","Panel connection restored")
+    AlertTopic.ACCESS -> when(level) {
+        401 -> Label("401 · Фоновый токен отклонён","401 · Background token rejected")
+        403 -> Label("403 · Доступ запрещён. Проверьте токен и права","403 · Access denied. Check the token and permissions")
+        2 -> Label("Срок действия фонового токена истёк","Background token expired")
+        else -> Label("Часть проверок недоступна. Проверьте права","Some checks are unavailable. Review permissions")
+    }
+    AlertTopic.LOAD -> if(level==1)Label("Достигнут порог онлайна","Online user threshold reached")
+        else Label("Нагрузка снизилась","Online user count back down")
+    AlertTopic.XRAY -> Label("Время работы Xray уменьшилось","Xray uptime decreased")
+    AlertTopic.BILLING -> when {
+        level==2 -> Label("Оплата просрочена","Payment overdue")
+        days!=null -> Label("К оплате в течение $days дн. (UTC)","Due within $days d (UTC)")
+        else -> Label("Скоро оплачивать","Due soon")
+    }
+    AlertTopic.FIRST_CONNECTION -> Label("Подключились впервые","Connected for the first time")
+    AlertTopic.NEW_DEVICE -> Label("Добавлено устройств","Devices added")
+    AlertTopic.DEVICE_LIMIT -> Label("Достигнут личный лимит устройств","Individual device limit reached")
+}
 
 internal fun Intent.notificationAction():String? =
     action?.takeIf { it.startsWith(ALERT_ACTION) }?.removePrefix(ALERT_ACTION)?.takeIf(uuidPattern::matches)
@@ -74,8 +107,11 @@ class NotificationJobService:JobService() {
     }
 }
 
+internal data class AlertNetwork(val handle:Long,val validated:Boolean)
+
 internal interface NotificationSystem {
     fun now():Long=System.currentTimeMillis()
+    fun network():AlertNetwork?=AlertNetwork(0,false)
     fun allowed():Boolean
     fun ready():Boolean
     fun unlocked():Boolean
@@ -98,6 +134,14 @@ internal class AndroidNotifications(private val context:Context):NotificationSys
     }.getOrDefault(false)
 
     override fun ready()=context.getSystemService(UserManager::class.java).isUserUnlocked
+    override fun network():AlertNetwork?=runCatching {
+        val service=context.getSystemService(ConnectivityManager::class.java)
+        val network=service.activeNetwork ?: return@runCatching null
+        val capabilities=service.getNetworkCapabilities(network)
+        AlertNetwork(network.networkHandle,
+            capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)==true &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+    }.getOrNull()
     override fun unlocked()=!context.getSystemService(KeyguardManager::class.java).isDeviceLocked &&
         context.getSystemService(PowerManager::class.java).isInteractive
 
@@ -146,13 +190,8 @@ internal class AndroidNotifications(private val context:Context):NotificationSys
             }?.notification?.contentIntent
         }
         val text=batch.counts.toSortedMap().entries.joinToString("  •  ") { (level,count) ->
-            val event=when(topic) {
-                AlertTopic.NODES -> if(level==1)Label("Недоступны","Offline") else Label("Снова в сети","Back online")
-                AlertTopic.EXPIRY -> if(level==2)Label("Истекли","Expired")
-                    else Label("Истекают в течение $days дн.","Expiring within $days d")
-                AlertTopic.TRAFFIC -> Label("Достигли $level%","Reached $level%")
-            }
-            "${event.value(russian)} · $count"
+            val label=topic.event(level,days).value(russian)
+            if(topic==AlertTopic.PANEL || topic==AlertTopic.ACCESS)label else "$label · $count"
         }
         val safe=Notification.Builder(context,topic.channel)
             .setSmallIcon(R.drawable.ic_brand).setContentTitle(context.getString(R.string.app_name))

@@ -181,11 +181,11 @@ class NotificationAccessTest {
         }
     }
 
-    @Test fun revokedAndInsufficientTokensStopAtTheFirstDeniedRead()=https { server,reader ->
+    @Test fun revokedAndInsufficientTokensCannotRunTheOnlySelectedRead()=https { server,reader ->
         for((status,fault) in listOf(401 to Fault.UNAUTHORIZED,403 to Fault.FORBIDDEN)) {
             server.enqueue(MockResponse().setResponseCode(status))
             val error=runCatching {
-                reader(4102444800L).pollAlerts(AlertSettings(enabled=true),0,java.time.Instant.now())
+                reader(4102444800L).pollAlerts(AlertSettings(enabled=true,topics=setOf(AlertTopic.NODES)),0,java.time.Instant.now())
             }.exceptionOrNull() as Problem
             assertEquals(fault,error.fault)
             assertTrue(error.fault.stopsMonitoring)

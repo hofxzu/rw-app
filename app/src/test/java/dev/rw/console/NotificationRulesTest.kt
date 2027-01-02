@@ -127,7 +127,9 @@ class NotificationRulesTest {
         nodes=listOf(node)
         assertEquals(listOf(0),events(nodesOnly))
         nodeFault=Fault.NETWORK
-        assertEquals(Fault.NETWORK,(runCatching { events(nodesOnly) }.exceptionOrNull() as Problem).fault)
+        val failed=api.pollAlerts(nodesOnly,0,now)
+        assertEquals(Fault.NETWORK,failed.fault)
+        assertTrue(failed.samples.isEmpty())
         nodeFault=null
         nodes=emptyList()
         assertTrue(events(nodesOnly).isEmpty())
@@ -256,11 +258,20 @@ class NotificationRulesTest {
         assertEquals(Fault.MISSING,partial.fault)
         assertTrue(partial.samples.all { it.topic!=AlertTopic.NODES })
         offsets.clear()
-        for(fault in listOf(Fault.RATE_LIMIT,Fault.UNAUTHORIZED,Fault.FORBIDDEN,Fault.SESSION_EXPIRED,Fault.CERTIFICATE)) {
+        nodeFault=Fault.RATE_LIMIT
+        assertEquals(Fault.RATE_LIMIT,api.pollAlerts(settings,0,now).fault)
+        for(fault in listOf(Fault.UNAUTHORIZED,Fault.SESSION_EXPIRED,Fault.CERTIFICATE)) {
             nodeFault=fault
             assertEquals(fault,(runCatching { events(settings) }.exceptionOrNull() as Problem).fault)
         }
         assertTrue(offsets.isEmpty())
+        nodeFault=Fault.FORBIDDEN
+        val isolated=api.pollAlerts(settings,0,now)
+        assertEquals(setOf(AlertSource.NODES),isolated.denied)
+        assertTrue(isolated.usersComplete)
+        assertFalse(isolated.contactFailed)
+        assertEquals(listOf(0),offsets)
+        offsets.clear()
         users=listOf(user,user)
         assertEquals(Fault.FORMAT,api.pollAlerts(usersOnly,0,now).fault)
         serverPageSize=0
