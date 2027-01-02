@@ -131,7 +131,12 @@ private fun AlertMark.confirm(previous:AlertMark?,panel:Boolean):AlertMark? {
     return previous.copy(value=1)
 }
 
-internal data class AlertSample(val topic:AlertTopic,val id:String,val mark:AlertMark?,val connecting:Boolean=false) {
+internal data class AlertSample(
+    val topic:AlertTopic,val id:String,val mark:AlertMark?,val connecting:Boolean=false,val onResetDay:Boolean=false
+) {
+    private fun AlertMark.counterReset(previous:AlertMark)=
+        previous.period!=0L && period>previous.period && value<previous.value
+
     fun updated(previous:AlertMark?):AlertMark? {
         if(connecting)return previous
         val next=mark ?: return null
@@ -154,8 +159,11 @@ internal data class AlertSample(val topic:AlertTopic,val id:String,val mark:Aler
                 next.period<previous.period -> previous
                 // Nodes lack a last-reset timestamp. Require actual zero or a
                 // drop across the scheduled boundary, never just a new date.
-                next.value==0L || next.period>previous.period && next.value<previous.value -> next
-                else -> next.copy(level=maxOf(previous.level,next.level),period=previous.period)
+                next.value==0L || next.counterReset(previous) -> next
+                // The reset task runs during the day. Do not keep waiting
+                // for a drop weeks after the boundary has passed.
+                else -> next.copy(level=maxOf(previous.level,next.level),
+                    period=if(onResetDay && previous.period!=0L)previous.period else next.period)
             }
             AlertTopic.FIRST_CONNECTION -> if(previous.level==1 || next.level==0)previous else next
             else -> next
@@ -172,7 +180,7 @@ internal data class AlertSample(val topic:AlertTopic,val id:String,val mark:Aler
                 next.level.takeIf { it>0 && (it>previous.level || renewed) }
             }
             AlertTopic.TRAFFIC,AlertTopic.NODE_TRAFFIC -> {
-                val reset=next.period>previous.period
+                val reset=if(topic==AlertTopic.NODE_TRAFFIC)next.counterReset(previous) else next.period>previous.period
                 next.level.takeIf { it>0 && (it>previous.level || reset) }
             }
             AlertTopic.BILLING -> next.level.takeIf { it>0 && (it>previous.level || next.period!=previous.period) }
@@ -246,12 +254,14 @@ private fun JsonObject.nodeTraffic(id:String,settings:AlertSettings,now:Instant)
         JsonNull -> 1
         else -> (get("trafficResetDay") as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
     }
-    val period=if(day!=null && day in 1..31) {
-        val today=now.atOffset(ZoneOffset.UTC).toLocalDate()
-        val month=if(today.dayOfMonth>=minOf(day,today.lengthOfMonth()))today else today.minusMonths(1)
+    val today=now.atOffset(ZoneOffset.UTC).toLocalDate()
+    val resetDay=day?.takeIf { it in 1..31 }?.coerceAtMost(today.lengthOfMonth())
+    val period=if(resetDay!=null) {
+        val month=if(today.dayOfMonth>=resetDay)today else today.minusMonths(1)
         month.withDayOfMonth(1).toEpochDay()
     } else 0L
-    return empty.copy(mark=AlertMark(trafficLevel(used,limit,settings.nodePercentages+100),period,used))
+    return empty.copy(mark=AlertMark(trafficLevel(used,limit,settings.nodePercentages+100),period,used),
+        onResetDay=resetDay==today.dayOfMonth)
 }
 
 internal fun JsonObject.nodeSamples(settings:AlertSettings,now:Instant):List<AlertSample> = buildList {

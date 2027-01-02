@@ -83,6 +83,14 @@ class NotificationTransitionsTest {
         val reached=node(100).nodeSamples(config,now).single { it.topic==AlertTopic.NODE_TRAFFIC }
         assertEquals(100,reached.mark?.level)
         assertNull(reached.crossing(null))
+        marks.clear()
+        assertNull(use(75))
+        assertEquals(100,use(100))
+        assertNull(use(110,leapDay))
+        assertNull(use(120,leapDay.plusSeconds(86400)))
+        assertNull(use(119,leapDay.plusSeconds(7*86400L)))
+        assertNull(use(75,leapDay.plusSeconds(8*86400L)))
+        assertNull(use(100,leapDay.plusSeconds(9*86400L)))
     }
 
     @Test fun highOnlineCountsAndRecoveryNeedTwoReadingsAndOfflineHasNoLoad() {
