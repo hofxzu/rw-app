@@ -73,6 +73,8 @@ class Profile private constructor(
 interface Gateway {
     suspend fun exchange(method: String, path: String, query: Map<String, String> = emptyMap(), body: JsonElement? = null): JsonElement
     suspend fun get(path: String, query: Map<String, String> = emptyMap()) = exchange("GET",path,query)
+    // Called only after the caller validated a complete device page sequence.
+    fun devicePassComplete() {}
 }
 
 private class SingleBody(private val bytes: ByteArray) : RequestBody() {
@@ -139,6 +141,8 @@ internal class NotificationGateway(
     private val profile=credential.profile
     private val client=secureClient(builder)
     private val reads=mutableMapOf<AlertSource,Int>()
+    private var devicePass=0
+    private var devicePassReads=0
 
     override suspend fun exchange(method:String,path:String,query:Map<String,String>,body:JsonElement?):JsonElement {
         require(method=="GET" && body==null)
@@ -152,7 +156,9 @@ internal class NotificationGateway(
             }
             AlertSource.DEVICES -> {
                 require(calls<ALERT_DEVICE_REQUESTS)
-                alertDeviceQuery((calls%ALERT_DEVICE_PAGES)*ALERT_DEVICE_PAGE_SIZE)
+                require(devicePass in 0 until ALERT_DEVICE_PASSES)
+                require(devicePassReads in 0 until ALERT_DEVICE_PAGES)
+                alertDeviceQuery(devicePassReads*ALERT_DEVICE_PAGE_SIZE)
             }
             else -> {
                 require(calls==0)
@@ -161,9 +167,18 @@ internal class NotificationGateway(
         }
         require(query==allowed)
         reads[source]=calls+1
+        if(source==AlertSource.DEVICES)devicePassReads++
         if(checkNotNull(profile.expiresAt)<=System.currentTimeMillis())throw Problem(Fault.SESSION_EXPIRED)
         if(credential.declared?.contains(source)==false)throw Problem(Fault.FORBIDDEN)
         return client.send(profile.origin,"GET",path,profile,allowed,notification=true)
+    }
+
+    override fun devicePassComplete() {
+        require(AlertSource.DEVICES in credential.routes)
+        require(devicePass in 0 until ALERT_DEVICE_PASSES)
+        require(devicePassReads in 1..ALERT_DEVICE_PAGES)
+        devicePass++
+        devicePassReads=0
     }
 }
 

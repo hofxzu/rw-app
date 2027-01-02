@@ -182,6 +182,7 @@ private class AlertScan(
                     return
                 }
                 if(pages.complete) {
+                    api.devicePassComplete()
                     complete=true
                     break
                 }
