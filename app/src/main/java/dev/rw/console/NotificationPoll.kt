@@ -21,7 +21,8 @@ internal data class AlertPoll(
     val denied:Set<AlertSource> = emptySet(),
     val devices:AlertDevices?=null,
     val oversized:Boolean=false,
-    val contactFailed:Boolean=false
+    val contactFailed:Boolean=false,
+    val incomplete:Set<AlertSource> = emptySet()
 ) {
     // At most one observation per job, independent of the number of GETs.
     // Unknown breaks a streak without clearing a confirmed outage.
@@ -45,6 +46,7 @@ private class AlertScan(
     private val samples=mutableListOf<AlertSample>()
     private val succeeded=mutableSetOf<AlertSource>()
     private val denied=mutableSetOf<AlertSource>()
+    private val incomplete=mutableSetOf<AlertSource>()
     private val limits=mutableListOf<DeviceLimit>()
     private var offset=start
     private var usersComplete=false
@@ -65,19 +67,23 @@ private class AlertScan(
             if(e.fault!=Fault.TIMEOUT)throw e
             // The local scan budget is not a transport timeout.
             halted=true
-            onlyContactErrors=false
-            fault=e.fault
+            incomplete+=source
+            if(fault==null) {
+                onlyContactErrors=false
+                fault=e.fault
+            }
             return null
         }
         return try {
             block().also { succeeded+=source }
         } catch(e:Problem) {
             val problem=e.fault
+            if(problem!=Fault.FORBIDDEN)incomplete+=source
             if(!problem.contactFailure)onlyContactErrors=false
             when {
                 problem==Fault.FORBIDDEN && source !in succeeded -> denied+=source
-                problem.stopsMonitoring || problem==Fault.STORAGE || problem==Fault.CERTIFICATE -> throw e
-                problem==Fault.RATE_LIMIT -> {
+                problem.stopsMonitoring || problem==Fault.STORAGE || problem==Fault.CERTIFICATE && succeeded.isEmpty() -> throw e
+                problem==Fault.RATE_LIMIT || problem==Fault.CERTIFICATE -> {
                     halted=true
                     fault=problem
                 }
@@ -106,6 +112,7 @@ private class AlertScan(
     // advances the cursor, even when a later page fails.
     private suspend fun users() {
         var lastId=0L
+        val lastSelected=settings.targets.users.maxOfOrNull { it.toLong() }
         repeat(ALERT_PAGES) {
             val page=read(AlertSource.USERS) {
                 val data=api.users(UserFilter(desc=false,start=offset),ALERT_PAGE_SIZE)
@@ -128,7 +135,7 @@ private class AlertScan(
                 if(AlertTopic.DEVICE_LIMIT in settings.topics && settings.targets.user(row.required("id")))
                     row.individualLimit()?.let { limits+=it }
             }
-            if(!page.hasNext) {
+            if(!page.hasNext || lastSelected!=null && lastId>=lastSelected) {
                 offset=0
                 usersComplete=true
                 return
@@ -190,8 +197,9 @@ private class AlertScan(
             for(source in succeeded+denied)samples+=AlertSample(AlertTopic.ACCESS,source.path,
                 AlertMark(if(source in denied)1 else 0))
         }
+        val unreachable=succeeded.isEmpty() && denied.isEmpty() && onlyContactErrors && fault?.contactFailure==true
         return AlertPoll(samples,offset,usersComplete,fault,succeeded,denied,devices,oversized,
-            succeeded.isEmpty() && denied.isEmpty() && onlyContactErrors && fault?.contactFailure==true)
+            contactFailed=unreachable,incomplete=if(succeeded.isEmpty())emptySet() else incomplete)
     }
 }
 

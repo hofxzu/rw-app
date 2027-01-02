@@ -55,6 +55,8 @@ internal class NotificationHistory private constructor(private val db:SQLiteData
     }
 
     fun forget(topics:Set<AlertTopic>) {
+        if(topics.isEmpty())return
+        if(topics.containsAll(AlertTopic.entries.filter { it.forUser }))db.execSQL("UPDATE progress SET start=0")
         if(AlertTopic.NEW_DEVICE in topics)db.execSQL("DELETE FROM devices")
         topics.forEach {
             db.delete("pending","topic=?",arrayOf(it.channel))
@@ -216,6 +218,11 @@ internal class NotificationHistory private constructor(private val db:SQLiteData
                 check(it.moveToFirst())
                 it.getLong(0)
             }
+            // After diagnostics have their own baseline, the first denial
+            // on a newly selected endpoint should be reported once too.
+            val accessReady=poll.denied.isNotEmpty() && db.rawQuery(
+                "SELECT 1 FROM marks WHERE topic=? LIMIT 1",arrayOf(AlertTopic.ACCESS.channel)
+            ).use { it.moveToFirst() }
             val nodeSnapshot=AlertSource.NODES in poll.succeeded || poll.samples.any { it.topic.source==AlertSource.NODES }
             val billingSnapshot=AlertSource.BILLING in poll.succeeded
             for(chunk in poll.samples.asSequence().chunked(400)) {
@@ -224,7 +231,8 @@ internal class NotificationHistory private constructor(private val db:SQLiteData
                 val marks=read(batch.keys)
                 for((id,sample) in batch) {
                     checkActive()
-                    val previous=marks[id]
+                    val previous=marks[id] ?: if(accessReady && sample.topic==AlertTopic.ACCESS && sample.mark?.level==1)
+                        AlertMark(0) else null
                     val next=sample.updated(previous)
                     val scan=when(sample.topic.source) {
                         AlertSource.NODES -> nodes

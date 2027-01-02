@@ -54,7 +54,7 @@ internal fun AlertTopic.event(level:Int,days:Int?=null):Label=when(this) {
         else -> Label("Часть проверок недоступна. Проверьте права","Some checks are unavailable. Review permissions")
     }
     AlertTopic.LOAD -> if(level==1)Label("Достигнут порог онлайна","Online user threshold reached")
-        else Label("Нагрузка снизилась","Online user count back down")
+        else Label("Число пользователей онлайн снизилось","Online user count back down")
     AlertTopic.XRAY -> Label("Время работы Xray уменьшилось","Xray uptime decreased")
     AlertTopic.BILLING -> when {
         level==2 -> Label("Оплата просрочена","Payment overdue")

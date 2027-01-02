@@ -36,6 +36,11 @@ class NotificationTransitionsTest {
         assertEquals(setOf(AlertTopic.NODES,AlertTopic.EXPIRY,AlertTopic.TRAFFIC),old.topics)
         assertEquals(setOf(AlertSource.NODES,AlertSource.USERS),old.sources)
         assertEquals(setOf(AlertSource.METADATA),old.copy(topics=setOf(AlertTopic.PANEL)).sources)
+        val devices=old.copy(topics=setOf(AlertTopic.DEVICE_LIMIT,AlertTopic.ACCESS))
+        assertTrue(devices.availableSources(setOf(AlertSource.USERS)).isEmpty())
+        assertTrue(devices.availableSources(setOf(AlertSource.DEVICES)).isEmpty())
+        val both=devices.copy(topics=devices.topics+AlertTopic.NEW_DEVICE)
+        assertEquals(setOf(AlertSource.DEVICES),both.availableSources(setOf(AlertSource.USERS)))
         assertEquals(old.sources,old.copy(topics=old.topics+AlertTopic.PANEL+AlertTopic.ACCESS).sources)
         assertEquals(setOf(AlertTopic.LOAD),settings.copy(onlineLimit=20).resetSince(settings))
         assertEquals(setOf(AlertTopic.NODE_TRAFFIC),settings.copy(nodePercentages=emptySet()).resetSince(settings))
@@ -82,7 +87,7 @@ class NotificationTransitionsTest {
 
     @Test fun highOnlineCountsAndRecoveryNeedTwoReadingsAndOfflineHasNoLoad() {
         fun online(count:Int)=sample(AlertTopic.LOAD,node(online=count))
-        assertNull(online(89))
+        assertNull(online(99))
         assertNull(online(100))
         assertNull(online(95))
         assertNull(online(101))
@@ -102,6 +107,15 @@ class NotificationTransitionsTest {
         assertNull(online(1))
         assertNull(sample(AlertTopic.LOAD,node().withFields("usersOnline" to JsonPrimitive("110"))))
         assertNull(online(110))
+    }
+
+    @Test fun pendingPanelAlertFollowsTheLatestConfirmedState() {
+        val topic=AlertTopic.PANEL
+        val down=AlertChanges(topic).apply { add(1,"panel") }.batch()
+        val recovered=AlertChanges(topic,down).apply { add(0,"panel") }.batch()
+        assertEquals(mapOf(0 to 1),recovered.counts)
+        assertNotEquals(down.action,recovered.action)
+        assertNull(recovered.singleId)
     }
 
     @Test fun xrayRequiresAnUnbrokenOnlineEpochAndRealUptime() {
@@ -210,5 +224,41 @@ class NotificationTransitionsTest {
         assertNull(checkPanel(Fault.TIMEOUT,false))
         assertEquals(0,checkPanel())
         assertNull(checkPanel())
+        val localTimeout=api.pollAlerts(config,0,now) { throw Problem(Fault.TIMEOUT) }
+        assertFalse(localTimeout.contactFailed)
+        var requests=0
+        fail=Fault.TIMEOUT
+        val realTimeout=api.pollAlerts(config,0,now) { if(++requests==2)throw Problem(Fault.TIMEOUT) }
+        assertTrue(realTimeout.contactFailed)
+    }
+
+    @Test fun billingNeedsOnlyItsReadScopeAndAMalformedReplyDoesNotPoisonOtherSources()=runTest {
+        val calls=mutableListOf<String>()
+        val fixture=node().withFields("countryCode" to JsonPrimitive("XX"))
+        var incomplete=false
+        val api=object:Gateway {
+            override suspend fun exchange(method:String,path:String,query:Map<String,String>,body:JsonElement?):JsonElement {
+                check(method=="GET" && body==null && query.isEmpty())
+                calls+=path
+                if(path=="nodes")return JsonArray(listOf(fixture))
+                check(path=="infra-billing/nodes")
+                val data=demoBilling(path,query,listOf(fixture))
+                return if(incomplete)data.withFields("totalBillingNodes" to JsonPrimitive(3)) else data
+            }
+        }
+        val billing=settings.copy(topics=setOf(AlertTopic.BILLING))
+        assertEquals(setOf(AlertSource.BILLING),billing.sources)
+        val first=api.pollAlerts(billing,0,now)
+        assertEquals(listOf("infra-billing/nodes"),calls)
+        assertEquals(2,first.samples.size)
+        assertTrue(first.samples.all { it.crossing(null)==null })
+        val onlyOne=billing.copy(targets=AlertTargets(nodes=setOf(id)))
+        assertEquals(1,api.pollAlerts(onlyOne,0,now).samples.size)
+        incomplete=true
+        val others=api.pollAlerts(billing.copy(topics=billing.topics+AlertTopic.NODES),0,now)
+        assertEquals(Fault.FORMAT,others.fault)
+        assertEquals(setOf(AlertSource.BILLING),others.incomplete)
+        assertEquals(AlertTopic.NODES,others.samples.single().topic)
+        assertFalse(others.contactFailed)
     }
 }

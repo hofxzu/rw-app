@@ -13,7 +13,7 @@ internal enum class AlertTopic(val channel:String,val title:Label,val source:Ale
     PANEL("panel_status",Label("Доступность панели","Panel availability")),
     ACCESS("monitor_access",Label("Доступ фонового токена","Background token access")),
     NODE_TRAFFIC("node_traffic",Label("Лимит трафика нод","Node traffic limit"),AlertSource.NODES),
-    LOAD("node_online_users",Label("Пользователи на ноде","Online users per node"),AlertSource.NODES),
+    LOAD("node_online_users",Label("Пользователи онлайн на ноде","Online users per node"),AlertSource.NODES),
     XRAY("xray_restart",Label("Перезапуск Xray","Xray restart"),AlertSource.NODES),
     BILLING("vps_billing",Label("Оплата VPS","VPS billing"),AlertSource.BILLING),
     FIRST_CONNECTION("first_connection",Label("Первое подключение","First connection"),AlertSource.USERS),
@@ -53,6 +53,9 @@ internal class AlertChanges(private val topic:AlertTopic,pending:AlertBatch?=nul
     private var singleId:String?=null
 
     fun add(level:Int,id:String) {
+        // There is only one panel. If a failed notification is still queued
+        // when connectivity changes again, report the latest state.
+        if(topic==AlertTopic.PANEL)counts.clear()
         singleId=if(counts.isEmpty() && (topic.source==AlertSource.NODES || topic.forUser))id else null
         val count=counts[level] ?: 0
         if(count<Int.MAX_VALUE)counts[level]=count+1
@@ -88,6 +91,11 @@ internal data class AlertSettings(
         }
         if(isEmpty() && topics.isNotEmpty())add(AlertSource.METADATA)
     }
+    fun availableSources(paused:Set<AlertSource>):Set<AlertSource> {
+        if(paused.isEmpty())return sources
+        val active=topics.filterNot { it.missingSource(paused) }.toSet()
+        return copy(topics=active).sources.intersect(sources)-paused
+    }
     fun resetSince(old:AlertSettings):Set<AlertTopic> = buildSet {
         addAll(old.topics-topics)
         addAll(topics-old.topics)
@@ -111,10 +119,12 @@ internal data class AlertSettings(
 // measured zero. The optional value extends the 1.2.0 encrypted mark.
 internal data class AlertMark(val level:Int,val period:Long=0,val value:Long=0)
 internal const val UNKNOWN_LEVEL=-1
+private const val LOAD_BAND=-2
 
 // One valid response is enough to confirm the panel is reachable. Both
 // directions of the load alarm need two samples outside the dead band.
 private fun AlertMark.confirm(previous:AlertMark?,panel:Boolean):AlertMark? {
+    if(level==LOAD_BAND)return previous?.copy(value=0) ?: AlertMark(0)
     if(previous==null)return takeUnless { level==UNKNOWN_LEVEL || panel && level!=0 }
     if(level==UNKNOWN_LEVEL || level==previous.level)return previous.copy(value=0)
     if(panel && level==0 || previous.value!=0L)return this
@@ -265,7 +275,7 @@ internal fun JsonObject.nodeSamples(settings:AlertSettings,now:Instant):List<Ale
             online==null || online==0L && uptime==null -> UNKNOWN_LEVEL
             online>=settings.onlineLimit -> 1
             online<=settings.onlineLimit*9L/10 -> 0
-            else -> UNKNOWN_LEVEL
+            else -> LOAD_BAND
         }
         add(AlertSample(AlertTopic.LOAD,id,if(state=="ONLINE")AlertMark(level) else null))
     }
@@ -281,7 +291,8 @@ internal fun JsonObject.nodeSamples(settings:AlertSettings,now:Instant):List<Ale
 
 internal fun JsonObject.billingSample(settings:AlertSettings,now:Instant):AlertSample? {
     if(!settings.targets.node(text("nodeUuid").lowercase()))return null
-    val due=Instant.parse(required("nextBillingAt")).atOffset(ZoneOffset.UTC).toLocalDate()
+    val dueAt=text("nextBillingAt").instantOrNull() ?: return null
+    val due=Instant.ofEpochMilli(dueAt).atOffset(ZoneOffset.UTC).toLocalDate()
     val today=now.atOffset(ZoneOffset.UTC).toLocalDate()
     val level=when {
         due<today -> 2

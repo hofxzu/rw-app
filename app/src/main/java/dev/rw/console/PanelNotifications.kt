@@ -71,6 +71,8 @@ internal class PanelNotifications(
         private set
     var denied by mutableStateOf(emptySet<AlertSource>())
         private set
+    var incomplete by mutableStateOf(emptySet<AlertSource>())
+        private set
     var oversized by mutableStateOf(false)
         private set
     var unverifiedNetwork by mutableStateOf(false)
@@ -108,6 +110,7 @@ internal class PanelNotifications(
                     approved=consent?.mapTo(mutableSetOf(),AlertSource::valueOf) ?: settings.sources
                     require(approved.containsAll(settings.sources))
                     denied=prefs.getStringSet("denied",emptySet())!!.mapTo(mutableSetOf(),AlertSource::valueOf)
+                    incomplete=prefs.getStringSet("incomplete",emptySet())!!.mapTo(mutableSetOf(),AlertSource::valueOf)
                     oversized=prefs.getBoolean("oversized",false)
                     unverifiedNetwork=prefs.getBoolean("unverified",false)
                     failures=prefs.getInt("failures",0).coerceIn(0,3)
@@ -154,6 +157,7 @@ internal class PanelNotifications(
             .putInt("onlineLimit",settings.onlineLimit).putInt("billingDays",settings.billingDays)
             .putString("targets",encryptedTargets)
             .putStringSet("denied",denied.mapTo(mutableSetOf()) { it.name })
+            .putStringSet("incomplete",incomplete.mapTo(mutableSetOf()) { it.name })
             .putBoolean("oversized",oversized).putBoolean("unverified",unverifiedNetwork)
             .putInt("failures",failures)
             .putStringSet("reset",resetTopics.mapTo(mutableSetOf()) { it.name })
@@ -198,7 +202,7 @@ internal class PanelNotifications(
 
     // Revoke the generation before another request, disk write or post can run.
     // Keep only an account-bound error for a rejected key, never its credentials.
-    private fun stop(reason:Fault?=null,keepChoices:Boolean=false) {
+    private fun stop(reason:Fault?=null,keepChoices:Boolean=false,keepDraft:Boolean=false) {
         cancelCheck()
         targetLoad?.cancel()
         targetLoad=null
@@ -219,12 +223,21 @@ internal class PanelNotifications(
         blocked=emptySet()
         more=false
         denied=emptySet()
+        incomplete=emptySet()
         oversized=false
         unverifiedNetwork=false
         failures=0
         historyVersion++
         resetTopics=emptySet()
-        settings=if(keepChoices && settings.targets==AlertTargets())settings.copy(enabled=false) else AlertSettings()
+        settings=when {
+            !keepChoices -> AlertSettings()
+            keepDraft && uiSession!=null -> settings.copy(enabled=false)
+            // Erasing a filter must never silently turn a targeted opt-in
+            // into a subscription to events for the entire panel.
+            else -> settings.copy(enabled=false,targets=AlertTargets(),topics=settings.topics.filterNot {
+                it.forNode && settings.targets.nodes.isNotEmpty() || it.forUser && settings.targets.users.isNotEmpty()
+            }.toSet())
+        }
         erase()
     }
 
@@ -254,9 +267,9 @@ internal class PanelNotifications(
         if(forget || provisioning)stop()
         else {
             taps.replaceAll { _,tap -> tap.first to null }
-            if(binding==null) {
+            if(!settings.enabled) {
                 settings=AlertSettings()
-                fault=null
+                if(binding==null)fault=null
             }
         }
     }
@@ -330,7 +343,9 @@ internal class PanelNotifications(
         val reset=next.resetSince(settings)
         settings=next
         denied=denied.intersect(next.sources)
+        incomplete=incomplete.intersect(next.sources)
         if(AlertSource.DEVICES !in next.sources)oversized=false
+        if(AlertSource.USERS !in next.sources)more=false
         if(reset.isNotEmpty()) {
             cancelCheck()
             reset.forEach(::dismiss)
@@ -355,8 +370,8 @@ internal class PanelNotifications(
                 if(!save())return stop(Fault.STORAGE)
             }
             blocked.forEach(::dismiss)
-            val active=settings.copy(topics=settings.topics-blocked).sources.intersect(settings.sources)
-            if(active.isEmpty() || active.all { it in denied }) {
+            val active=settings.copy(topics=settings.topics-blocked).availableSources(denied).intersect(settings.sources)
+            if(active.isEmpty()) {
                 cancelCheck()
                 system.stop()
                 return
@@ -393,7 +408,7 @@ internal class PanelNotifications(
             return null
         }
         val paused=if(manual)emptySet() else denied
-        if((options.sources.intersect(settings.sources)-paused).isEmpty()) {
+        if(options.availableSources(paused).intersect(settings.sources).isEmpty()) {
             if(scheduled)runCatching { system.stop() }
             return null
         }
@@ -414,13 +429,13 @@ internal class PanelNotifications(
                 val notify=settings.enabled && AlertTopic.ACCESS in settings.topics && !provisioning
                 // Persist revocation before posting. No retries with a rejected
                 // key, even if the process dies between these operations.
-                stop(problem,keepChoices=true)
+                stop(problem,keepChoices=true,keepDraft=provisioning)
                 if(notify && fault==problem && system.allowed())postAccessFailure(problem)
             }
             problem==Fault.STORAGE -> stop(problem,keepChoices=true)
             provisioning -> {
                 val local=unverifiedNetwork
-                disable()
+                stop(keepChoices=true,keepDraft=true)
                 unverifiedNetwork=local
                 fault=problem
             }
@@ -432,6 +447,7 @@ internal class PanelNotifications(
     }
 
     private fun postAccessFailure(problem:Fault) {
+        val id=binding ?: return
         val topic=AlertTopic.ACCESS
         val level=when(problem) {
             Fault.UNAUTHORIZED -> 401
@@ -442,7 +458,7 @@ internal class PanelNotifications(
         val sent=runCatching {
             topic in system.available(setOf(topic)) && system.post(batch,settings.days,russian)
         }.getOrDefault(false)
-        if(sent && binding!=null && !settings.enabled && prefs.edit().putString(topic.channel,batch.action).commit())
+        if(sent && binding===id && !settings.enabled && prefs.edit().putString(topic.channel,batch.action).commit())
             taps[topic]=batch.action to null
     }
 
@@ -519,7 +535,7 @@ internal class PanelNotifications(
                 targetLoad?.join()
                 verify(id)
                 val options=requested.copy(targets=settings.targets)
-                val allowed=options.sources.intersect(settings.sources).intersect(approved)
+                val allowed=options.availableSources(paused).intersect(settings.sources).intersect(approved)
                 val secrets=withContext(alertDisk) {
                     if(proposed!=null)AlertSecrets(proposed) else vault.load(id)
                 }
@@ -575,11 +591,12 @@ internal class PanelNotifications(
                     encryptedTargets=selection
                     val permissionsChanged=nextDenied!=denied
                     denied=nextDenied
+                    incomplete=result.incomplete
                     if(result.oversized || AlertSource.DEVICES in result.succeeded)oversized=result.oversized
                     failures=if(result.fault==Fault.RATE_LIMIT || validated && result.contactFailed)
                         (failures+1).coerceAtMost(3) else 0
                     resetTopics=resetTopics-reset
-                    more=result.nextStart>0
+                    more=result.nextStart>0 && AlertSource.USERS in options.sources
                     fault=result.fault
                     settings=settings.copy(enabled=true)
                     provisioning=false

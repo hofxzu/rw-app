@@ -104,7 +104,10 @@ class NotificationAccessTest {
         assertTrue(runCatching { api.exchange("POST","hwid/devices",page) }.exceptionOrNull() is IllegalArgumentException)
     }
 
-    private fun https(block:suspend (MockWebServer,(Long)->NotificationGateway)->Unit) {
+    private fun https(
+        routes:Set<AlertSource> = setOf(AlertSource.NODES,AlertSource.USERS),
+        block:suspend (MockWebServer,(Long)->NotificationGateway)->Unit
+    ) {
         val cert=HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
         val serverKeys=HandshakeCertificates.Builder().heldCertificate(cert).build()
         val clientKeys=HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
@@ -113,7 +116,7 @@ class NotificationAccessTest {
             server.start()
             val user=account(server.url("/").toString())
             fun reader(exp:Long)=NotificationGateway(
-                AlertCredential.prepare(user,token(second,exp=exp),true),
+                AlertCredential.prepare(user,token(second,exp=exp),true).forScan(routes),
                 OkHttpClient.Builder().callTimeout(5,TimeUnit.SECONDS).sslSocketFactory(clientKeys.sslSocketFactory(),clientKeys.trustManager))
             runBlocking { block(server,::reader) }
         }
@@ -153,6 +156,43 @@ class NotificationAccessTest {
             assertEquals(fault,problem.fault)
         }
     }
+
+    @Test fun standaloneHealthUsesOneSmallAuthenticatedMetadataRead()=https(setOf(AlertSource.METADATA)) { server,reader ->
+        val settings=AlertSettings(true,setOf(AlertTopic.ACCESS,AlertTopic.PANEL))
+        server.enqueue(MockResponse().setBody(
+            """{"response":{"version":"$PANEL_VERSION","git":{"backend":{"commitSha":"$STABLE_BACKEND_SHA"}}}}"""))
+        val api=reader(4102444800L)
+        val result=api.pollAlerts(settings,0,java.time.Instant.now()).withPanel(validated=true)
+        assertEquals(setOf(AlertSource.METADATA),result.succeeded)
+        assertTrue(result.samples.all { it.crossing(null)==null })
+        val request=server.takeRequest()
+        assertEquals("/api/system/metadata",request.path)
+        assertEquals("Bearer "+token(second),request.getHeader("Authorization"))
+        assertTrue(runCatching { api.get("nodes") }.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(1,server.requestCount)
+    }
+
+    @Test fun billingAndDeviceQueriesAreFixedBoundedAndUseOnlyTheBackgroundBearer()=
+        https(setOf(AlertSource.BILLING,AlertSource.DEVICES,AlertSource.HWID_SETTINGS,AlertSource.SQUADS)) { server,reader ->
+            val api=reader(4102444800L)
+            suspend fun verify(path:String,query:Map<String,String> = emptyMap()) {
+                server.enqueue(MockResponse().setBody("""{"response":{}}"""))
+                api.get(path,query)
+                val request=server.takeRequest()
+                assertEquals("GET",request.method)
+                assertEquals("Bearer "+token(second),request.getHeader("Authorization"))
+                assertNull(request.getHeader("Cookie"))
+                val url=checkNotNull(request.requestUrl)
+                assertEquals("/api/$path",url.encodedPath)
+                assertEquals(query,url.queryParameterNames.associateWith(url::queryParameter))
+                assertTrue(runCatching { api.get(path,query) }.exceptionOrNull() is IllegalArgumentException)
+            }
+            for(path in listOf("infra-billing/nodes","subscription-settings","external-squads"))verify(path)
+            repeat(ALERT_DEVICE_PAGES) { index -> verify("hwid/devices",alertDeviceQuery(index*ALERT_DEVICE_PAGE_SIZE)) }
+            assertTrue(runCatching { api.get("hwid/devices",alertDeviceQuery(ALERT_DEVICE_LIMIT)) }
+                .exceptionOrNull() is IllegalArgumentException)
+            assertEquals(3+ALERT_DEVICE_PAGES,server.requestCount)
+        }
 
     @Test fun notificationPollUsesExistingReadScopesAndStopsOnThrottling() = https { server,reader ->
         val api=reader(4102444800L)

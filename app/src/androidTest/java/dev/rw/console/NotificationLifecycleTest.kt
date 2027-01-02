@@ -11,10 +11,14 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.Cipher
+import javax.crypto.spec.SecretKeySpec
 
 internal fun notificationToken(id:Long):String {
     val uuid=UUID(0,id)
@@ -245,6 +249,43 @@ class NotificationLifecycleTest {
         assertEquals(mapOf(0 to 1),posted.last().first.counts)
     }
 
+    @Test fun addingAForbiddenSourceAfterConsentReportsOnceAndKeepsTheOldRead()=exercise {
+        enable(setOf(AlertTopic.ACCESS,AlertTopic.NODES))
+        val next=manager.settings.copy(topics=manager.settings.topics+AlertTopic.TRAFFIC)
+        forbidden=setOf("users")
+        manager.configure(account,next,confirmReads=true)
+        tick()
+        assertEquals(AlertTopic.ACCESS,posted.single().first.topic)
+        time+=120_000L
+        manager.check(manual=true)?.join()
+        assertEquals(1,posted.size)
+        online=false
+        tick()
+        assertEquals(AlertTopic.NODES,posted.last().first.topic)
+        assertTrue(manager.settings.enabled)
+    }
+
+    @Test fun failedVerificationKeepsTheDraftButRemovingTheTokenNeverBroadensAFilter()=exercise {
+        val draft=options.copy(enabled=false,targets=AlertTargets(nodes=setOf(nodeId)))
+        manager.attach(account)
+        manager.configure(account,draft)
+        connectivity=null
+        manager.enable(account,secondary,true)
+        idle()
+        assertTrue(manager.unverifiedNetwork)
+        assertEquals(draft,manager.settings)
+        assertEquals(0,calls.get())
+        assertFalse(envelope.exists())
+        connectivity=AlertNetwork(11,true)
+        manager.enable(account,secondary,true)
+        idle()
+        assertEquals(draft.copy(enabled=true),manager.settings)
+        manager.disable()
+        erased()
+        assertEquals(AlertTargets(),manager.settings.targets)
+        assertFalse(AlertTopic.NODES in manager.settings.topics)
+    }
+
     @Test fun terminalTokenEventsAreOptInOneShotAndBoundToTheProfile()=exercise {
         for((reason,level) in listOf(Fault.UNAUTHORIZED to 401,Fault.FORBIDDEN to 403,Fault.SESSION_EXPIRED to 2)) {
             failure=null
@@ -325,6 +366,34 @@ class NotificationLifecycleTest {
         manager.configure(account,next,confirmReads=true)
         assertTrue(AlertTopic.BILLING in manager.settings.topics)
         assertTrue(manager.additionalReads(next).isEmpty())
+    }
+
+    @Test fun aTwelveByteMarkAndCursorFromTheOriginalDatabaseAreMigratedInPlace()=exercise {
+        withContext(Dispatchers.IO) {
+            val file=File(context.noBackupFilesDir,"legacy.db")
+            val keys=ByteArray(AlertSecrets.KEY_BYTES) { it.toByte() }
+            val hash=MessageDigest.getInstance("SHA-256")
+            hash.update(keys,0,32)
+            val key=Base64.getEncoder().encodeToString(hash.digest("node_status/$nodeId".encodeToByteArray()))
+            val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE,SecretKeySpec(keys,32,32,"AES"))
+            cipher.updateAAD(key.encodeToByteArray())
+            val mark=cipher.iv+cipher.doFinal(ByteBuffer.allocate(12).putInt(0).putLong(0).array())
+            SQLiteDatabase.openOrCreateDatabase(file,null).use { db ->
+                db.execSQL("CREATE TABLE progress(owner TEXT, start INTEGER, users INTEGER, nodes INTEGER)")
+                db.execSQL("CREATE TABLE marks(id TEXT PRIMARY KEY, topic TEXT, mark BLOB, scan INTEGER)")
+                db.execSQL("INSERT INTO progress VALUES('fixture',300,1,2)")
+                db.execSQL("INSERT INTO marks VALUES(?, 'node_status', ?, 1)",arrayOf<Any>(key,mark))
+            }
+            NotificationHistory(file,"fixture",keys).use { history ->
+                assertEquals(300,history.offset())
+                val down=AlertSample(AlertTopic.NODES,nodeId,AlertMark(1))
+                val event=history.record(AlertPoll(listOf(down),300,false,null)) {}.single()
+                assertEquals(mapOf(1 to 1),event.counts)
+                assertTrue(history.recent(time).isEmpty())
+            }
+            assertTrue(SQLiteDatabase.deleteDatabase(file))
+        }
     }
 
     @Test fun historyContainsOnlySuccessfulDeliveriesAndClearingNeverRearmsTheRules()=exercise {

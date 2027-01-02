@@ -252,6 +252,18 @@ class NotificationRulesTest {
         assertEquals(0,shrunk.nextStart)
     }
 
+    @Test fun aSelectedSubsetStopsAtTheLastRelevantPageWithoutPerUserRequests()=runTest {
+        users=(1..2043).map { user.withFields("id" to JsonPrimitive(it)) }
+        val ids=setOf("1","35","149","182")
+        val selected=usersOnly.copy(targets=AlertTargets(users=ids))
+        val result=api.pollAlerts(selected,0,now)
+        assertEquals(listOf(0,100),offsets)
+        assertEquals(ids,result.samples.map { it.id }.toSet())
+        assertTrue(result.usersComplete)
+        assertEquals(0,result.nextStart)
+        assertTrue(selected.resetSince(usersOnly).containsAll(AlertTopic.entries.filter { it.forUser }))
+    }
+
     @Test fun errorsNeverFabricateTransitionsOrRetryInALoop()=runTest {
         nodeFault=Fault.MISSING
         val partial=api.pollAlerts(settings,0,now)

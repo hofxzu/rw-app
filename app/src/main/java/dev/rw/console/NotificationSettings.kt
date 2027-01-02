@@ -378,7 +378,14 @@ private fun Set<AlertSource>.scopeList()=sortedBy { it.scope }.joinToString("\n"
         if(settings.enabled || alerts.scheduleFailed)item { SettingsPanel {
             if(alerts.scheduleFailed)Small(tr("Android не запланировал фоновые проверки. Проверьте настройки приложения.",
                 "Android could not schedule background checks. Check app settings."),color=amber)
-            if(alerts.unverifiedNetwork)Small(tr("Сеть устройства не подтверждена. Сбой не засчитан как недоступность панели.",
+            if(alerts.incomplete.isNotEmpty()) {
+                Small(tr("Панель ответила. Не удалось завершить проверки для следующих источников.",
+                    "The panel responded. Checks for the following sources could not finish."),
+                    Modifier.testTag("notify-incomplete"),color=amber)
+                Text(alerts.incomplete.scopeList(),fontFamily=mono,color=amber)
+                if(alerts.fault==Fault.RATE_LIMIT)Small(describe(Fault.RATE_LIMIT),color=amber)
+            }
+            else if(alerts.unverifiedNetwork)Small(tr("Сеть устройства не подтверждена. Сбой не засчитан как недоступность панели.",
                 "No validated device network. This check does not count towards a panel outage."),color=amber)
             else alerts.fault?.let { Small(describe(it),color=palette.error) }
             if(alerts.oversized)Small(tr("На панели больше $ALERT_DEVICE_LIMIT устройств. Сравнение HWID приостановлено до полного снимка.",
