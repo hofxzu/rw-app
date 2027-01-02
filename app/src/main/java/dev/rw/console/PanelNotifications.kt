@@ -146,7 +146,9 @@ internal class PanelNotifications(
     private fun save(afterScan:Boolean=false):Boolean {
         val id=binding ?: return false
         val edit=prefs.edit()
-        for(topic in AlertTopic.entries)if(afterScan || topic in resetTopics)edit.remove(topic.dismissedReceipt)
+        // A dismissed receipt is proof of a notification that may not yet be
+        // archived in SQL. Clear it only after a scan reconciles the history.
+        for(topic in AlertTopic.entries)if(afterScan)edit.remove(topic.dismissedReceipt)
         return edit.remove("stopped").remove("cleanup").putBoolean("readOnly",true)
             .putString("owner",id.owner).putString("stamp",id.stamp)
             .putStringSet("topics",settings.topics.mapTo(mutableSetOf()) { it.name })

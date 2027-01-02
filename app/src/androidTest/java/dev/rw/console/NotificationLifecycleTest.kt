@@ -596,6 +596,50 @@ class NotificationLifecycleTest {
         }
     }
 
+    @Test fun resetSettingsAfterFailedAcknowledgementArchivesDeliveredNotificationOnce()=exercise {
+        online=false
+        enable(setOf(AlertTopic.NODES,AlertTopic.EXPIRY))
+        assertTrue(posted.isEmpty())
+        online=true
+        publish={false}
+        tick()
+        val batch=attempts.single()
+        assertEquals(AlertTopic.NODES,batch.topic)
+        assertEquals(mapOf(0 to 1),batch.counts)
+        assertEquals(1,pending())
+        // notify() succeeded and the receipt was saved, but SQL acknowledgement failed.
+        publish={true}
+        check(post(batch,options.days,false))
+        check(preferences.edit().putString(batch.topic.channel,batch.action).commit())
+        assertEquals(1,pending())
+        posted.clear()
+        restart()
+        manager.attach(account)
+        // A settings reset dismisses NODES before the next scan reconciles history.
+        manager.configure(account,manager.settings.copy(topics=setOf(AlertTopic.EXPIRY)))
+        assertFalse(AlertTopic.NODES in manager.settings.topics)
+        assertEquals(batch.action,preferences.getString("dismissed."+AlertTopic.NODES.channel,null))
+        tick()
+        assertEquals(0,pending())
+        val delivered=checkNotNull(manager.history(account))
+        assertEquals(1,delivered.size)
+        assertEquals(AlertTopic.NODES,delivered.single().topic)
+        assertEquals(mapOf(0 to 1),delivered.single().counts)
+        tick()
+        assertEquals(0,pending())
+        assertEquals(delivered,manager.history(account))
+        // A later delivery uses a fresh receipt and does not replace this record.
+        manager.configure(account,manager.settings.copy(topics=manager.settings.topics+AlertTopic.NODES))
+        tick()
+        online=false
+        publish={true}
+        tick()
+        val fresh=posted.single()
+        assertEquals(AlertTopic.NODES,fresh.first.topic)
+        assertNotEquals(batch.action,fresh.second)
+        assertEquals(2,checkNotNull(manager.history(account)).size)
+    }
+
     @Test fun deniedRevokedAndDisabledNeverPollOrAutoEnable()=exercise {
         granted=false
         enable()
