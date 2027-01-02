@@ -64,6 +64,49 @@ class NotificationEntryTest {
         ui.waitForIdle()
     }
 
+    private fun chooseNewEvents(user:String,node:String) {
+        val list="notification-settings"
+        fun choose(kind:String,value:String) {
+            select(list,"notify-select-$kind")
+            waitFor("notify-picker-input")
+            tag("notify-picker-input").performTextReplacement(value)
+            select("notify-picker","notify-picker-add")
+            select("notify-picker","notify-picker-save")
+            waitFor(list)
+        }
+        choose("nodes",node)
+        choose("users",user)
+        for(channel in listOf("panel_status","monitor_access","node_traffic","node_online_users",
+            "xray_restart","first_connection"))select(list,"notify-$channel")
+        select(list,"notify-node-percent-90")
+        tag(list).performScrollToNode(hasTestTag("notify-load-limit"))
+        tag("notify-load-limit").performTextReplacement("20")
+        select(list,"notify-load-apply")
+        select(list,"notify-vps_billing")
+        waitFor("notify-consent-cancel")
+        tag("notify-consent-cancel").performClick()
+        tag("notify-vps_billing").assertIsOff()
+        for(channel in listOf("vps_billing","new_device","device_limit")) {
+            select(list,"notify-$channel")
+            waitFor("notify-consent")
+            tag("notify-consent").performClick()
+        }
+        select(list,"notify-billing-days-7")
+    }
+
+    private fun clearLog() {
+        select("notification-settings","notify-history")
+        waitFor("notify-log-node_traffic")
+        select("notify-log","notify-log-node_traffic")
+        tag("notify-log").performScrollToNode(hasTestTag("notify-log-entry"))
+        select("notify-log","notify-log-clear")
+        waitFor("notify-log-confirm")
+        tag("notify-log-confirm").performClick()
+        waitFor("notify-log-empty")
+        select("notify-log","notify-log-back")
+        waitFor("notification-settings")
+    }
+
     @Test fun signInEnableOpenEachDestinationThenLogoutAndEnterDemo() {
         val host=ui.activity
         val app=host.application
@@ -78,11 +121,13 @@ class NotificationEntryTest {
         val now=System.currentTimeMillis()
         val notificationsApi=AndroidNotifications(app)
         val platform=object:NotificationSystem by notificationsApi {
-            var clock=now-720_000
+            var clock=now-3_600_000
             override fun now()=clock
             override fun network()=AlertNetwork(10,true)
             val trafficPosts=mutableListOf<AlertBatch>()
+            val expanded=mutableListOf<AlertBatch>()
             override fun post(batch:AlertBatch,days:Int,russian:Boolean):Boolean {
+                if(batch.topic !in legacyTopics)expanded+=batch
                 if(batch.topic!=AlertTopic.TRAFFIC)return notificationsApi.post(batch,days,russian)
                 trafficPosts+=batch
                 // A succeeds. B fails before notify(), then is interrupted just after notify().
@@ -94,6 +139,7 @@ class NotificationEntryTest {
         }
         val calls=AtomicInteger()
         val changes=AtomicInteger()
+        val stage=AtomicInteger()
         val usage=AtomicInteger(90)
         val mainToken=notificationToken(1)
         val backgroundToken=notificationToken(2)
@@ -104,18 +150,27 @@ class NotificationEntryTest {
                 check(request.method=="GET" && request.url.host=="panel.example")
                 val token=if(monitor)backgroundToken else mainToken
                 check(request.header("Authorization")=="Bearer $token")
+                val step=stage.get()
                 if(monitor) {
-                    check(request.url.encodedPath in setOf("/api/nodes","/api/users"))
+                    val routes=setOf("/api/nodes","/api/users")
+                    check(request.url.encodedPath in routes || step>0 && request.url.encodedPath in
+                        setOf("/api/infra-billing/nodes","/api/subscription-settings","/api/hwid/devices"))
                     reads.incrementAndGet()
-                    if(changes.get()==2)return@addInterceptor Response.Builder().request(request)
+                    if(changes.get()==2 || step==1 && request.url.encodedPath=="/api/infra-billing/nodes")
+                        return@addInterceptor Response.Builder().request(request)
                         .protocol(Protocol.HTTP_1_1).code(403).message("Forbidden").body("".toResponseBody()).build()
                 }
                 calls.incrementAndGet()
                 val changed=changes.get()>0
-                val latestNode=node.withFields("isConnected" to JsonPrimitive(!changed))
+                val latestNode=if(step==0)node.withFields("isConnected" to JsonPrimitive(!changed)) else node.withFields(
+                    "trafficUsedBytes" to JsonPrimitive(if(step==1)10 else 93),"trafficLimitBytes" to JsonPrimitive(100),
+                    "usersOnline" to JsonPrimitive(if(step==1)1 else 30),"xrayUptime" to JsonPrimitive(if(step>=3)30 else 1000))
+                val first=if(step>=2)JsonPrimitive(Instant.ofEpochMilli(platform.clock).toString()) else JsonNull
                 val latestUser=user.withFields(
                     "trafficLimitBytes" to JsonPrimitive(100),
-                    "userTraffic" to user.child("userTraffic").withFields("usedTrafficBytes" to JsonPrimitive(if(changed)usage.get() else 0)),
+                    "hwidDeviceLimit" to JsonPrimitive(1),"externalSquadUuid" to JsonNull,
+                    "userTraffic" to user.child("userTraffic").withFields("firstConnectedAt" to first,
+                        "usedTrafficBytes" to JsonPrimitive(if(changed)usage.get() else 0)),
                     "expireAt" to JsonPrimitive(Instant.ofEpochMilli(now).plusSeconds(if(changed)3600L else 864000L).toString()))
                 val payload=when(request.url.encodedPath) {
                     "/api/system/metadata" -> buildJsonObject {
@@ -127,6 +182,25 @@ class NotificationEntryTest {
                     "/api/system/health" -> fixture.child("health")
                     "/api/nodes" -> JsonArray(listOf(latestNode))
                     "/api/users" -> buildJsonObject { put("total",1);put("users",JsonArray(listOf(latestUser))) }
+                    "/api/subscription-settings" -> buildJsonObject {
+                        put("hwidSettings",buildJsonObject { put("enabled",true) })
+                    }
+                    "/api/hwid/devices" -> buildJsonObject {
+                        put("total",if(step==1)0 else 1)
+                        put("devices",buildJsonArray {
+                            if(step>1)add(buildJsonObject {
+                                put("hwid","synthetic-device");put("userId",user.number("id"))
+                                put("createdAt","2026-01-01T10:00:00Z");put("updatedAt","2026-01-01T10:00:00Z")
+                            })
+                        })
+                    }
+                    "/api/infra-billing/nodes" -> {
+                        val data=demoBilling("infra-billing/nodes",emptyMap(),listOf(node))
+                        val due=Instant.ofEpochMilli(platform.clock).plusSeconds(if(step==2)864000L else 86400L)
+                        data.withFields("billingNodes" to JsonArray(data.items("billingNodes").map {
+                            it.withFields("nextBillingAt" to JsonPrimitive(due.toString()))
+                        }))
+                    }
                     "/api/nodes/"+node.required("uuid") -> latestNode
                     "/api/users/"+user.required("id") -> latestUser
                     else -> error("Unexpected request")
@@ -233,8 +307,8 @@ class NotificationEntryTest {
             check(job.isPersisted && job.intervalMillis==900_000L && job.extras.isEmpty)
             check(AlertTopic.entries.all { system.getNotificationChannel(it.channel)!=null })
             check(system.activeNotifications.isEmpty())
-            fun checkNow() {
-                val expected=reads.get()+2
+            fun checkNow(count:Int=2) {
+                val expected=reads.get()+count
                 ui.runOnIdle { platform.clock+=120_000L }
                 select(list,"notify-check")
                 ui.waitUntil(15_000) { reads.get()==expected && !monitor.checking }
@@ -338,6 +412,40 @@ class NotificationEntryTest {
             submit(backgroundToken)
             ui.waitUntil(15_000) { model.notifications.settings.enabled && !model.notifications.checking }
             check(jobs.getPendingJob(NOTIFICATION_JOB)!=null && system.activeNotifications.isEmpty())
+            val beforeSelection=reads.get()
+            chooseNewEvents(user.required("id"),node.required("uuid"))
+            ui.runOnIdle {
+                val selected=monitor.settings
+                check(selected.topics==AlertTopic.entries.toSet())
+                check(selected.onlineLimit==20 && selected.billingDays==7 && selected.nodePercentages==setOf(80,90))
+                check(selected.targets.users==setOf(user.required("id")))
+                check(selected.targets.nodes==setOf(node.required("uuid")))
+                check(beforeSelection==reads.get())
+            }
+            stage.set(1)
+            checkNow(5)
+            tag(list).performScrollToNode(hasTestTag("notify-denied"))
+            ui.runOnIdle {
+                check(monitor.denied==setOf(AlertSource.BILLING))
+                check(platform.expanded.isEmpty() && system.activeNotifications.isEmpty())
+            }
+            stage.set(2)
+            checkNow(5)
+            ui.runOnIdle {
+                check(monitor.denied.isEmpty())
+                check(platform.expanded.map { it.topic }.toSet()==setOf(AlertTopic.NODE_TRAFFIC,
+                    AlertTopic.FIRST_CONNECTION,AlertTopic.NEW_DEVICE,AlertTopic.DEVICE_LIMIT))
+                check(platform.expanded.single { it.topic==AlertTopic.NODE_TRAFFIC }.counts==mapOf(90 to 1))
+            }
+            stage.set(3)
+            checkNow(5)
+            ui.runOnIdle {
+                check(platform.expanded.size==7)
+                check(platform.expanded.takeLast(3).map { it.topic }.toSet()==
+                    setOf(AlertTopic.LOAD,AlertTopic.XRAY,AlertTopic.BILLING))
+                check(platform.expanded.all { it.singleId==null })
+            }
+            clearLog()
             tag("tab-MORE").performClick()
             select("more","profile-logout")
             waitFor("address")
